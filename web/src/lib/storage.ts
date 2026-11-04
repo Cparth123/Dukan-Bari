@@ -129,46 +129,38 @@ export async function uploadImageToSupabase(
       console.warn('[Next.js Upload Notice]:', serverErr);
     }
 
-    // 2. Secondary: Fallback to backend Express server on port 5000
+    // 2. Direct Supabase Storage Client fallback (100% native Supabase, zero external server)
     try {
-      const formData = new FormData();
-      formData.append('image', file);
-      formData.append('folder', folder);
-      if (existingUrl) formData.append('existingUrl', existingUrl);
-      if (customName) formData.append('customName', customName);
+      const fileExt = file.name.split('.').pop()?.toLowerCase() || 'jpg';
+      const cleanCustom = customName ? customName.replace(/[^a-zA-Z0-9_-]/g, '_').toLowerCase() : '';
+      const fallbackPath = cleanCustom
+        ? `${folder}/${cleanCustom}.${fileExt}`
+        : `${folder}/${Date.now()}_${Math.random().toString(36).substring(2, 7)}.${fileExt}`;
 
-      let token = '';
-      try {
-        const { data: sessionData } = await supabase.auth.getSession();
-        token = sessionData?.session?.access_token || '';
-      } catch { }
-      if (!token && typeof window !== 'undefined') {
-        token = localStorage.getItem('dukan_auth_token') || 'token_client_upload';
-      }
+      const { data: uploadData, error: uploadErr } = await supabase.storage
+        .from(SUPABASE_STORE_BUCKET)
+        .upload(fallbackPath, file, {
+          cacheControl: '3600',
+          upsert: true,
+        });
 
-      const headers: Record<string, string> = {};
-      if (token && token.trim().length > 0) {
-        headers['Authorization'] = `Bearer ${token.trim()}`;
-      }
+      if (!uploadErr && uploadData?.path) {
+        const { data: publicUrlData } = supabase.storage
+          .from(SUPABASE_STORE_BUCKET)
+          .getPublicUrl(uploadData.path);
 
-      const backendRes = await fetch('http://localhost:5000/api/upload/single', {
-        method: 'POST',
-        headers,
-        body: formData,
-      });
-
-      if (backendRes.ok) {
-        const json = await backendRes.json();
-        if (json.data?.url) {
+        if (publicUrlData?.publicUrl) {
           return {
             success: true,
-            url: json.data.url,
-            path: json.data.filePath,
+            url: publicUrlData.publicUrl,
+            path: uploadData.path,
           };
         }
+      } else if (uploadErr) {
+        console.warn('[Direct Supabase Upload Notice]:', uploadErr.message);
       }
-    } catch (backendErr) {
-      console.warn('[Backend Upload Fallback]:', backendErr);
+    } catch (directErr) {
+      console.warn('[Direct Supabase Upload Fallback Notice]:', directErr);
     }
 
     return {

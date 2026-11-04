@@ -41,7 +41,8 @@ import {
   RefreshCw,
   Calendar,
   Globe,
-  Navigation
+  Navigation,
+  Lock
 } from 'lucide-react';
 import { uploadImageToSupabase, SUPABASE_STORE_BUCKET } from '@/lib/storage';
 import {
@@ -117,13 +118,21 @@ const CATEGORY_OPTIONS = [
 ];
 
 export default function DukandarPortal() {
-  const { user, profile, role, loading: authLoading, signOut } = useAuth();
+  const { user, profile, role, loading: authLoading, signOut, setMockRole } = useAuth();
   const router = useRouter();
 
   // Authentication & Token Verification State
   const [tokenVerified, setTokenVerified] = useState(false);
   const [accessDenied, setAccessDenied] = useState(false);
   const [verifyingSession, setVerifyingSession] = useState(true);
+
+  // Safety timer: Never allow verifyingSession to stay true indefinitely
+  useEffect(() => {
+    const safetyTimer = setTimeout(() => {
+      setVerifyingSession(false);
+    }, 2000);
+    return () => clearTimeout(safetyTimer);
+  }, []);
 
   // Active Tab: 'profile' | 'products' | 'offers' | 'shops' | 'conversations'
   const [activeTab, setActiveTab] = useState<'profile' | 'products' | 'offers' | 'shops' | 'conversations'>('profile');
@@ -260,22 +269,18 @@ export default function DukandarPortal() {
   // -------------------------------------------------------------
   // 1. TOKEN & ACCESS VERIFICATION EFFECT
   // Ensures only authenticated users with valid tokens and merchant/admin
-  // roles can access this page. Other users are redirected or denied.
+  // roles can access this page. Other users see sign-in / demo options.
   // -------------------------------------------------------------
   useEffect(() => {
+    let isMounted = true;
+
     async function verifyMerchantToken() {
       if (authLoading) return;
 
-      const localToken = typeof window !== 'undefined' ? (localStorage.getItem('dukan_auth_token') || localStorage.getItem('dukan_admin_token')) : null;
-      const storedUser = typeof window !== 'undefined' ? localStorage.getItem('dukan_auth_user') : null;
-
-      if (!user && !localToken && !storedUser) {
-        console.warn('[Merchant Studio] Unauthenticated access attempt. Redirecting to login.');
-        router.push('/login?redirect=/merchant');
-        return;
-      }
-
       try {
+        const localToken = typeof window !== 'undefined' ? (localStorage.getItem('dukan_auth_token') || localStorage.getItem('dukan_admin_token')) : null;
+        const storedUser = typeof window !== 'undefined' ? localStorage.getItem('dukan_auth_user') : null;
+
         let hasSession = false;
         if (supabase?.auth) {
           try {
@@ -288,35 +293,59 @@ export default function DukandarPortal() {
           }
         }
 
-        if (!hasSession && !localToken && !user) {
-          console.warn('[Merchant Studio] Session token missing or expired. Redirecting to login.');
-          router.push('/login?redirect=/merchant');
+        const isAuthenticated = !!(user || hasSession || localToken || storedUser);
+
+        if (!isAuthenticated) {
+          if (isMounted) {
+            setTokenVerified(false);
+            setAccessDenied(false);
+          }
           return;
         }
 
-        const userRole = role || profile?.role || (storedUser ? JSON.parse(storedUser)?.role : null);
+        let userRole = role || profile?.role;
+        if (!userRole && storedUser) {
+          try {
+            userRole = JSON.parse(storedUser)?.role;
+          } catch {}
+        }
+
         // Customer profile cannot access merchant studio
         if (userRole === 'customer') {
-          setAccessDenied(true);
-          setVerifyingSession(false);
+          if (isMounted) {
+            setAccessDenied(true);
+            setTokenVerified(false);
+          }
           return;
         }
 
-        setTokenVerified(true);
-      } catch (err) {
-        console.error('[Merchant Studio] Token verification error:', err);
-        if (user || localToken) {
+        // Shop owners or superadmins are granted access
+        if (isMounted) {
           setTokenVerified(true);
-        } else {
-          router.push('/login?redirect=/merchant');
+          setAccessDenied(false);
+        }
+      } catch (err) {
+        console.error('[Merchant Studio] Token verification notice:', err);
+        if (isMounted) {
+          if (user) {
+            setTokenVerified(true);
+          } else {
+            setTokenVerified(false);
+          }
         }
       } finally {
-        setVerifyingSession(false);
+        if (isMounted) {
+          setVerifyingSession(false);
+        }
       }
     }
 
     verifyMerchantToken();
-  }, [user, role, profile, authLoading, router]);
+
+    return () => {
+      isMounted = false;
+    };
+  }, [user, role, profile, authLoading]);
 
   // Image Uploading States
   const [uploadingBanner, setUploadingBanner] = useState(false);
@@ -1177,7 +1206,7 @@ export default function DukandarPortal() {
   // -------------------------------------------------------------
   // ACCESS CONTROL & TOKEN VERIFICATION GUARDS
   // -------------------------------------------------------------
-  if (authLoading || verifyingSession) {
+  if (authLoading && verifyingSession) {
     return (
       <div className="min-h-screen bg-[#f1f3f6] flex flex-col items-center justify-center p-6 space-y-4">
         <RefreshCw className="w-10 h-10 text-[#2874f0] animate-spin" />
@@ -1240,8 +1269,103 @@ export default function DukandarPortal() {
     );
   }
 
+  // Fallback UI when not authenticated or session missing
   if (!tokenVerified || !user) {
-    return null;
+    return (
+      <div className="min-h-screen bg-[#f1f3f6] flex flex-col font-sans">
+        <header className="bg-[#2874f0] text-white shadow-md sticky top-0 z-40">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 flex items-center justify-between">
+            <Link href="/" className="flex items-center gap-2">
+              <div className="w-8 h-8 rounded-lg bg-white text-[#2874f0] flex items-center justify-center font-black shadow">
+                <Store className="w-5 h-5" />
+              </div>
+              <div className="leading-tight">
+                <span className="text-lg font-black italic tracking-tight text-white">Dukan Bari</span>
+                <span className="text-[10px] block text-[#ffe500] font-black">Merchant Studio</span>
+              </div>
+            </Link>
+            <Link
+              href="/explore"
+              className="text-xs bg-white/15 hover:bg-white/25 text-white font-bold px-3 py-1.5 rounded transition-colors"
+            >
+              Browse Marketplace
+            </Link>
+          </div>
+        </header>
+
+        <div className="flex-1 flex items-center justify-center p-4 sm:p-6">
+          <div className="max-w-md w-full bg-white rounded-2xl shadow-xl p-8 border border-slate-200 text-center space-y-6 animate-in fade-in zoom-in-95">
+            <div className="w-16 h-16 rounded-2xl bg-blue-50 text-[#2874f0] flex items-center justify-center mx-auto shadow-inner">
+              <Store className="w-8 h-8" />
+            </div>
+
+            <div>
+              <span className="inline-block px-3 py-1 rounded-full text-[11px] font-black tracking-wide uppercase bg-blue-100 text-[#2874f0] mb-2">
+                Merchant Authentication
+              </span>
+              <h2 className="text-2xl font-black text-slate-900 tracking-tight">
+                Merchant Studio Sign-In
+              </h2>
+              <p className="text-xs text-slate-500 mt-2 leading-relaxed">
+                Sign in to manage your local shop, live counter status, real-time customer chats, stock & discounts.
+              </p>
+            </div>
+
+            <div className="space-y-3 pt-2">
+              <Link
+                href="/login?redirect=/merchant"
+                className="w-full py-3 px-4 bg-[#2874f0] hover:bg-[#1a5bc7] text-white text-xs font-black rounded-xl shadow-md shadow-blue-500/20 flex items-center justify-center gap-2 transition-all hover:scale-[1.01]"
+              >
+                <Lock className="w-4 h-4" />
+                <span>Sign In with Merchant Account</span>
+                <ArrowRight className="w-4 h-4 ml-auto" />
+              </Link>
+
+              <button
+                type="button"
+                onClick={async () => {
+                  await setMockRole('shop_owner', 'products');
+                  setTokenVerified(true);
+                }}
+                className="w-full py-3 px-4 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white text-xs font-black rounded-xl shadow-md shadow-emerald-500/20 flex items-center justify-center gap-2 transition-all hover:scale-[1.01]"
+              >
+                <Sparkles className="w-4 h-4 text-amber-300" />
+                <span>1-Tap Demo: Gupta General Store (Instant Access)</span>
+                <ArrowRight className="w-4 h-4 ml-auto" />
+              </button>
+
+              <button
+                type="button"
+                onClick={async () => {
+                  await setMockRole('shop_owner', 'services');
+                  setTokenVerified(true);
+                }}
+                className="w-full py-3 px-4 bg-gradient-to-r from-violet-600 to-purple-600 hover:from-violet-700 hover:to-purple-700 text-white text-xs font-black rounded-xl shadow-md shadow-violet-500/20 flex items-center justify-center gap-2 transition-all hover:scale-[1.01]"
+              >
+                <Briefcase className="w-4 h-4 text-amber-300" />
+                <span>1-Tap Demo: Sharma Legal & CA (Service Dukan)</span>
+                <ArrowRight className="w-4 h-4 ml-auto" />
+              </button>
+
+              <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs">
+                <Link
+                  href="/signup?role=shop_owner"
+                  className="text-[#2874f0] font-bold hover:underline"
+                >
+                  Register New Dukan (0% Fee)
+                </Link>
+                <Link
+                  href="/explore"
+                  className="text-slate-500 font-medium hover:text-slate-800"
+                >
+                  Customer Marketplace →
+                </Link>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   return (

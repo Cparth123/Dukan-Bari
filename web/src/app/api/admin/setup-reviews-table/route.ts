@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
 
+export const dynamic = 'force-dynamic';
+
 /**
  * GET /api/admin/setup-reviews-table
  * Creates the store_reviews table in Supabase if it doesn't exist.

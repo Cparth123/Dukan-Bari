@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
 
+export const dynamic = 'force-dynamic';
+
 const SUPABASE_STORE_BUCKET = process.env.SUPABASE_STORAGE_BUCKET || 'Store';
 
 function extractStoragePath(urlOrPath?: string, bucket: string = SUPABASE_STORE_BUCKET): string | null {

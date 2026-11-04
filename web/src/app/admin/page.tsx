@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import Link from 'next/link';
 import { useAuth } from '@/context/AuthContext';
 import { useRouter } from 'next/navigation';
 import {
@@ -91,6 +92,13 @@ export default function SuperadminPortal() {
 
   // Verify Superadmin Auth strictly
   useEffect(() => {
+    const safetyTimer = setTimeout(() => {
+      setCheckingAuth(false);
+    }, 2000);
+    return () => clearTimeout(safetyTimer);
+  }, []);
+
+  useEffect(() => {
     if (authLoading) return;
 
     let isSuper = role === 'superadmin' || profile?.role === 'superadmin';
@@ -109,6 +117,8 @@ export default function SuperadminPortal() {
     }
 
     if (!isSuper) {
+      setCheckingAuth(false);
+      setAuthorized(false);
       router.replace('/superadmin-login');
     } else {
       setAuthorized(true);
@@ -281,7 +291,33 @@ export default function SuperadminPortal() {
   }
 
   if (!authorized) {
-    return null;
+    return (
+      <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-6 text-center">
+        <div className="max-w-md w-full bg-slate-900 border border-purple-500/30 rounded-2xl p-8 space-y-4 shadow-2xl">
+          <div className="w-12 h-12 bg-purple-500/10 text-purple-400 rounded-xl flex items-center justify-center mx-auto">
+            <ShieldCheck className="w-6 h-6" />
+          </div>
+          <h2 className="text-xl font-black text-white">Superadmin Access Required</h2>
+          <p className="text-xs text-slate-400">
+            You must be signed in with a Superadmin account to view the platform governance console.
+          </p>
+          <div className="pt-2 space-y-2">
+            <Link
+              href="/superadmin-login"
+              className="block w-full py-2.5 px-4 bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs rounded-lg transition-colors"
+            >
+              Sign In to Superadmin
+            </Link>
+            <Link
+              href="/explore"
+              className="block w-full py-2 text-xs text-slate-400 hover:text-white"
+            >
+              Return to Marketplace →
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   // Filtered store list

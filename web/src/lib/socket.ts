@@ -1,46 +1,95 @@
-import { io, Socket } from 'socket.io-client';
 import { supabase } from './supabase';
-
-let socketInstance: Socket | null = null;
-
-const SOCKET_URL = process.env.NEXT_PUBLIC_SOCKET_URL || 'http://localhost:5000';
+import { RealtimeChannel } from '@supabase/supabase-js';
 
 /**
- * Initializes and retrieves the singleton Socket.io client instance
+ * Native Supabase Realtime Engine for Dukan Bari Web
+ * Replaces external Socket.io with built-in Supabase WebSockets.
+ * Provides instant client-to-client broadcasts and live message change feeds with ZERO external server dependency.
  */
-export const getSocket = async (): Promise<Socket> => {
-  if (socketInstance && socketInstance.connected) {
-    return socketInstance;
+
+let realtimeChannel: RealtimeChannel | null = null;
+const eventHandlers: Map<string, Set<(data: any) => void>> = new Map();
+
+/**
+ * Initializes and retrieves the singleton Supabase Realtime Channel
+ */
+export const getSocket = async () => {
+  if (!realtimeChannel) {
+    realtimeChannel = supabase.channel('dukan_bari_realtime', {
+      config: {
+        broadcast: { ack: false, self: false },
+        presence: { key: 'user' },
+      },
+    });
+
+    // Listen for broadcast events from other participants
+    realtimeChannel.on('broadcast', { event: 'receive_message' }, ({ payload }) => {
+      triggerEvent('receive_message', payload);
+    });
+
+    realtimeChannel.on('broadcast', { event: 'typing' }, ({ payload }) => {
+      triggerEvent('typing', payload);
+    });
+
+    // Also automatically listen to database changes on public.messages (instant sync)
+    realtimeChannel.on(
+      'postgres_changes',
+      { event: 'INSERT', schema: 'public', table: 'messages' },
+      (payload) => {
+        triggerEvent('receive_message', payload.new);
+      }
+    );
+
+    realtimeChannel.subscribe((status) => {
+      if (status === 'SUBSCRIBED') {
+        console.log('[Supabase Realtime] Connected successfully to Dukan Bari live channel');
+        triggerEvent('connect', { id: 'supabase_realtime_connected' });
+      } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+        console.warn('[Supabase Realtime] Channel notice:', status);
+        triggerEvent('connect_error', new Error(`Realtime status: ${status}`));
+      }
+    });
   }
 
-  // Retrieve current active user session token if available
-  const { data: { session } } = await supabase.auth.getSession();
-  const token = session?.access_token || 'guest_user';
-
-  if (!socketInstance) {
-    socketInstance = io(SOCKET_URL, {
-      auth: { token },
-      transports: ['websocket', 'polling'],
-      autoConnect: true,
-      reconnection: true,
-      reconnectionAttempts: 5,
-      reconnectionDelay: 1000,
-    });
-
-    socketInstance.on('connect', () => {
-      console.log('[Socket Web] Connected successfully, socket ID:', socketInstance?.id);
-    });
-
-    socketInstance.on('connect_error', (error) => {
-      console.warn('[Socket Web] Connection error:', error.message);
-    });
-  } else if (!socketInstance.connected) {
-    socketInstance.auth = { token };
-    socketInstance.connect();
-  }
-
-  return socketInstance;
+  return {
+    connected: true,
+    id: 'supabase_realtime_client',
+    on: (event: string, callback: (data: any) => void) => {
+      if (!eventHandlers.has(event)) {
+        eventHandlers.set(event, new Set());
+      }
+      eventHandlers.get(event)!.add(callback);
+    },
+    off: (event: string, callback: (data: any) => void) => {
+      eventHandlers.get(event)?.delete(callback);
+    },
+    emit: (event: string, data: any) => {
+      if (realtimeChannel) {
+        realtimeChannel.send({
+          type: 'broadcast',
+          event,
+          payload: data,
+        });
+      }
+    },
+    disconnect: () => {
+      disconnectSocket();
+    },
+  };
 };
+
+function triggerEvent(event: string, data: any) {
+  const handlers = eventHandlers.get(event);
+  if (handlers) {
+    handlers.forEach((fn) => {
+      try {
+        fn(data);
+      } catch (e) {
+        console.error(`Error in Supabase Realtime handler for ${event}:`, e);
+      }
+    });
+  }
+}
 
 /**
  * Join a real-time conversation room
@@ -59,7 +108,7 @@ export const leaveConversation = async (conversationId: string) => {
 };
 
 /**
- * Send real-time chat message (text, price quote, or media from Supabase storage)
+ * Send real-time chat message via Supabase Realtime broadcast
  */
 export const sendChatMessage = async (payload: {
   conversationId: string;
@@ -71,11 +120,20 @@ export const sendChatMessage = async (payload: {
   messageId?: string;
 }) => {
   const socket = await getSocket();
-  socket.emit('send_message', payload);
+  socket.emit('receive_message', {
+    id: payload.messageId || `${Date.now()}`,
+    conversation_id: payload.conversationId,
+    content: payload.content,
+    message_type: payload.messageType || 'text',
+    media_url: payload.mediaUrl,
+    metadata: payload.metadata || {},
+    sender_id: payload.senderId,
+    created_at: new Date().toISOString(),
+  });
 };
 
 /**
- * Broadcast typing status to participant
+ * Broadcast typing status to participant via Supabase Realtime
  */
 export const sendTypingStatus = async (conversationId: string, isTyping: boolean) => {
   const socket = await getSocket();
@@ -86,8 +144,9 @@ export const sendTypingStatus = async (conversationId: string, isTyping: boolean
  * Disconnect socket cleanly
  */
 export const disconnectSocket = () => {
-  if (socketInstance) {
-    socketInstance.disconnect();
-    socketInstance = null;
+  if (realtimeChannel) {
+    supabase.removeChannel(realtimeChannel);
+    realtimeChannel = null;
   }
+  eventHandlers.clear();
 };

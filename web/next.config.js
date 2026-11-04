@@ -14,6 +14,15 @@ const nextConfig = {
       },
     ],
   },
+  async redirects() {
+    return [
+      {
+        source: '/admin/login',
+        destination: '/superadmin-login',
+        permanent: false,
+      },
+    ];
+  },
 };
 
 module.exports = nextConfig;
