@@ -169,3 +169,4 @@ export async function requireAuth(
 
   return { authorized: true, user: result.user, token };
 }
+
