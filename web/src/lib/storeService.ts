@@ -135,6 +135,19 @@ export function playNotificationChime() {
   }
 }
 
+export function getAuthHeaders(): Record<string, string> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (typeof window !== 'undefined') {
+    const token = localStorage.getItem('dukan_auth_token') || localStorage.getItem('dukan_admin_token');
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+  }
+  return headers;
+}
+
 // -------------------------------------------------------------
 // STORES & PRODUCTS
 // -------------------------------------------------------------
@@ -148,7 +161,10 @@ export async function getStoreWithProducts(storeId?: string, ownerId?: string): 
     if (ownerId) params.set('owner_id', ownerId);
     const qs = params.toString();
     const url = qs ? `/api/store?${qs}` : '/api/store';
-    const res = await fetch(url, { cache: 'no-store' });
+    const res = await fetch(url, {
+      cache: 'no-store',
+      headers: getAuthHeaders(),
+    });
     if (!res.ok) return { store: null, products: [] };
     const json = await res.json();
     if (json.success && json.store) {
@@ -165,7 +181,7 @@ export async function syncStoreToSupabase(storeData: Partial<DbStore>): Promise<
   try {
     const res = await fetch('/api/store', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(),
       body: JSON.stringify(storeData)
     });
     const json = await res.json();
@@ -180,7 +196,7 @@ export async function addProductToSupabase(productData: Partial<DbProduct>): Pro
   try {
     const res = await fetch('/api/products', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(),
       body: JSON.stringify(productData)
     });
     const json = await res.json();
@@ -195,7 +211,7 @@ export async function updateProductInSupabase(productData: Partial<DbProduct> & 
   try {
     const res = await fetch('/api/products', {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(),
       body: JSON.stringify(productData)
     });
     const json = await res.json();
@@ -209,7 +225,8 @@ export async function updateProductInSupabase(productData: Partial<DbProduct> & 
 export async function deleteProductFromSupabase(productId: string): Promise<boolean> {
   try {
     const res = await fetch(`/api/products?id=${encodeURIComponent(productId)}`, {
-      method: 'DELETE'
+      method: 'DELETE',
+      headers: getAuthHeaders(),
     });
     const json = await res.json();
     return !!json.success;
@@ -225,7 +242,10 @@ export async function deleteProductFromSupabase(productId: string): Promise<bool
 export async function getStoreOffers(storeId?: string): Promise<DbOffer[]> {
   try {
     const url = storeId ? `/api/offers?store_id=${encodeURIComponent(storeId)}` : '/api/offers';
-    const res = await fetch(url, { cache: 'no-store' });
+    const res = await fetch(url, {
+      cache: 'no-store',
+      headers: getAuthHeaders(),
+    });
     const json = await res.json();
     return json.success && json.offers ? json.offers : [];
   } catch (err) {
@@ -238,7 +258,7 @@ export async function addOfferToSupabase(offerData: Partial<DbOffer>): Promise<D
   try {
     const res = await fetch('/api/offers', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(),
       body: JSON.stringify(offerData)
     });
     const json = await res.json();
@@ -253,7 +273,7 @@ export async function updateOfferInSupabase(offerData: Partial<DbOffer> & { id: 
   try {
     const res = await fetch('/api/offers', {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(),
       body: JSON.stringify(offerData)
     });
     const json = await res.json();
@@ -267,7 +287,8 @@ export async function updateOfferInSupabase(offerData: Partial<DbOffer> & { id: 
 export async function deleteOfferFromSupabase(offerId: string): Promise<boolean> {
   try {
     const res = await fetch(`/api/offers?id=${encodeURIComponent(offerId)}`, {
-      method: 'DELETE'
+      method: 'DELETE',
+      headers: getAuthHeaders(),
     });
     const json = await res.json();
     return !!json.success;
@@ -286,7 +307,10 @@ export async function getCustomerEnquiries(storeId?: string): Promise<{
 }> {
   try {
     const url = storeId ? `/api/enquiries?store_id=${encodeURIComponent(storeId)}` : '/api/enquiries';
-    const res = await fetch(url, { cache: 'no-store' });
+    const res = await fetch(url, {
+      cache: 'no-store',
+      headers: getAuthHeaders(),
+    });
     const json = await res.json();
     return {
       enquiries: json.success && json.enquiries ? json.enquiries : [],
@@ -307,7 +331,7 @@ export async function sendEnquiryStockQuote(payload: {
   try {
     const res = await fetch('/api/enquiries', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(),
       body: JSON.stringify(payload)
     });
     const json = await res.json();
@@ -324,7 +348,10 @@ export async function sendEnquiryStockQuote(payload: {
 export async function getStoreConversations(storeId?: string): Promise<DbConversation[]> {
   try {
     const url = storeId ? `/api/conversations?store_id=${encodeURIComponent(storeId)}` : '/api/conversations';
-    const res = await fetch(url, { cache: 'no-store' });
+    const res = await fetch(url, {
+      cache: 'no-store',
+      headers: getAuthHeaders(),
+    });
     const json = await res.json();
     return json.success && json.conversations ? json.conversations : [];
   } catch (err) {
@@ -336,7 +363,8 @@ export async function getStoreConversations(storeId?: string): Promise<DbConvers
 export async function getConversationMessages(conversationId: string): Promise<DbMessage[]> {
   try {
     const res = await fetch(`/api/messages?conversation_id=${encodeURIComponent(conversationId)}`, {
-      cache: 'no-store'
+      cache: 'no-store',
+      headers: getAuthHeaders(),
     });
     const json = await res.json();
     return json.success && json.messages ? json.messages : [];
@@ -357,7 +385,7 @@ export async function sendDirectMessage(payload: {
   try {
     const res = await fetch('/api/messages', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(),
       body: JSON.stringify(payload)
     });
     const json = await res.json();
@@ -372,7 +400,7 @@ export async function createOrGetConversation(storeId: string, customerId?: stri
   try {
     const res = await fetch('/api/conversations', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(),
       body: JSON.stringify({
         store_id: storeId,
         customer_id: customerId,

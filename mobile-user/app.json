@@ -1,0 +1,42 @@
+{
+  "expo": {
+    "name": "Dukan Bari",
+    "slug": "dukan-bari-customer",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "image": "./assets/splash.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#2874f0"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.dukanbari.customer"
+    },
+    "android": {
+      "supportsTablet": true,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#2874f0"
+      },
+      "package": "com.dukanbari.customer",
+      "permissions": [
+        "INTERNET",
+        "ACCESS_NETWORK_STATE",
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_COARSE_LOCATION",
+        "POST_NOTIFICATIONS"
+      ]
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "ce62bf33-7dc2-4811-a049-2f7a8d22058c"
+      }
+    }
+  }
+}

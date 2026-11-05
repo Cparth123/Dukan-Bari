@@ -5,6 +5,7 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth, UserRole } from '@/context/AuthContext';
+import { useToast } from '@/context/ToastContext';
 import {
   Store,
   ShieldCheck,
@@ -27,6 +28,7 @@ function LoginForm() {
   const searchParams = useSearchParams();
   const redirectUrl = searchParams.get('redirect');
   const { signInWithEmail, signInWithGoogle, setMockRole } = useAuth();
+  const { showToast } = useToast();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -42,10 +44,14 @@ function LoginForm() {
     const { error, role } = await signInWithEmail(email, password);
 
     if (error) {
-      setErrorMsg(error.message || 'Login failed. Please verify credentials.');
+      const err = error.message || 'Invalid email/phone or password. Please verify credentials.';
+      setErrorMsg(err);
+      showToast('error', err);
       setLoading(false);
       return;
     }
+
+    showToast('success', 'Logged in successfully! Welcome to Dukan Bari.');
 
     if (redirectUrl) {
       router.push(redirectUrl);
@@ -66,13 +72,16 @@ function LoginForm() {
     setErrorMsg(null);
     const { error } = await signInWithGoogle();
     if (error) {
-      setErrorMsg(error.message);
+      const err = error.message || 'Google sign-in failed.';
+      setErrorMsg(err);
+      showToast('error', err);
       setGoogleLoading(false);
     }
   };
 
   const handleQuickDemo = async (role: UserRole, subtype?: string) => {
     await setMockRole(role, subtype);
+    showToast('success', `Demo mode activated as ${role === 'shop_owner' ? 'Merchant' : role}!`);
     if (redirectUrl) {
       if (role === 'customer' && redirectUrl.includes('merchant')) {
         router.push('/explore');

@@ -3,10 +3,12 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/context/AuthContext';
+import { useToast } from '@/context/ToastContext';
 import { Store, Mail, ArrowLeft, CheckCircle, AlertCircle, Loader2 } from 'lucide-react';
 
 export default function ForgotPasswordPage() {
   const { resetPassword } = useAuth();
+  const { showToast } = useToast();
   const [email, setEmail] = useState('');
   const [loading, setLoading] = useState(false);
   const [submitted, setSubmitted] = useState(false);
@@ -20,11 +22,14 @@ export default function ForgotPasswordPage() {
     const { error } = await resetPassword(email);
 
     if (error) {
-      setErrorMsg(error.message);
+      const err = error.message || 'Failed to send password reset instructions.';
+      setErrorMsg(err);
+      showToast('error', err);
       setLoading(false);
     } else {
       setSubmitted(true);
       setLoading(false);
+      showToast('success', `Password recovery link sent to ${email}! Please check your email.`);
     }
   };
 

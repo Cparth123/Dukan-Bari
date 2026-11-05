@@ -1,0 +1,43 @@
+{
+  "cli": {
+    "version": ">= 9.0.0",
+    "appVersionSource": "remote"
+  },
+  "build": {
+    "preview": {
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "EAS_BUILD_SKIP_LOCKFILE_CHECK": "1",
+        "EXPO_PUBLIC_API_URL": "https://dukan-bari-backend.onrender.com/api",
+        "EXPO_PUBLIC_SOCKET_URL": "https://dukan-bari-backend.onrender.com",
+        "GRADLE_OPTS": "-Dorg.gradle.jvmargs=\"-Xmx4096m -XX:+UseG1GC\" -Dorg.gradle.daemon=true -Dorg.gradle.parallel=true -Dorg.gradle.caching=true",
+        "REACT_NATIVE_ARCHITECTURES": "arm64-v8a"
+      }
+    },
+    "fast-apk": {
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "EAS_BUILD_SKIP_LOCKFILE_CHECK": "1",
+        "EXPO_PUBLIC_API_URL": "https://dukan-bari-backend.onrender.com/api",
+        "EXPO_PUBLIC_SOCKET_URL": "https://dukan-bari-backend.onrender.com",
+        "REACT_NATIVE_ARCHITECTURES": "arm64-v8a"
+      }
+    },
+    "production": {
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "EAS_BUILD_SKIP_LOCKFILE_CHECK": "1",
+        "EXPO_PUBLIC_API_URL": "https://dukan-bari-backend.onrender.com/api",
+        "EXPO_PUBLIC_SOCKET_URL": "https://dukan-bari-backend.onrender.com"
+      }
+    }
+  }
+}

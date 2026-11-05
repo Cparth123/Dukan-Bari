@@ -22,6 +22,12 @@ jspm_packages/
 # TypeScript output
 dist/
 build/
+.gradle/
+*.gradle
+local.properties
+.cxx/
+android/.gradle/
+app/build/
 
 # Next.js and Expo output
 .next/

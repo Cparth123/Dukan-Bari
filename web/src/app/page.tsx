@@ -42,10 +42,12 @@ import {
   Coins
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
+import { useToast } from '@/context/ToastContext';
 
 export default function HomePage() {
   const router = useRouter();
   const { user, profile, role, signOut, setMockRole } = useAuth();
+  const { showToast } = useToast();
   const [phoneNumber, setPhoneNumber] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [currentSlide, setCurrentSlide] = useState(0);
@@ -315,23 +317,35 @@ export default function HomePage() {
 
             {user || profile ? (
               <div className="flex items-center gap-2">
-                <span className="hidden sm:inline-block text-xs font-bold text-white bg-blue-700/60 px-2.5 py-1 rounded-sm border border-blue-400/30 truncate max-w-[120px]">
-                  {profile?.full_name?.split(' ')[0] || user?.email?.split('@')[0] || 'My Account'}
+                <span className="hidden sm:inline-flex items-center gap-1.5 text-xs font-bold text-white bg-blue-700/70 px-3 py-1.5 rounded-sm border border-blue-400/40 truncate max-w-[140px]">
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                  <span>{profile?.full_name?.split(' ')[0] || user?.email?.split('@')[0] || 'My Account'}</span>
                 </span>
                 <button
-                  onClick={() => signOut()}
-                  className="bg-white/20 hover:bg-white/30 text-white font-extrabold text-xs px-3 py-2 rounded-sm transition-all"
+                  onClick={async () => {
+                    await signOut();
+                    showToast('info', 'Logged out successfully.');
+                  }}
+                  className="bg-white/20 hover:bg-white/30 text-white font-black text-xs px-3.5 py-1.5 rounded-sm transition-all"
                 >
                   Logout
                 </button>
               </div>
             ) : (
-              <Link
-                href="/login"
-                className="bg-white text-[#2874f0] hover:bg-slate-100 font-extrabold text-xs px-4 py-2 rounded-sm shadow-sm transition-all"
-              >
-                Login
-              </Link>
+              <div className="flex items-center gap-2">
+                <Link
+                  href="/login"
+                  className="bg-white text-[#2874f0] hover:bg-slate-100 font-extrabold text-xs px-3.5 py-1.5 rounded-sm shadow-sm transition-all"
+                >
+                  Login
+                </Link>
+                <Link
+                  href="/signup"
+                  className="hidden sm:inline-block bg-[#ffe500] hover:bg-[#f5b500] text-slate-900 font-black text-xs px-3.5 py-1.5 rounded-sm shadow-sm transition-all"
+                >
+                  Sign Up
+                </Link>
+              </div>
             )}
           </div>
         </div>

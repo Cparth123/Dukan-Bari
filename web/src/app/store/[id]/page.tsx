@@ -29,7 +29,8 @@ import {
   Save,
   RefreshCw,
   AlertCircle,
-  Lock
+  Lock,
+  LogOut
 } from 'lucide-react';
 import { uploadImageToSupabase, SUPABASE_STORE_BUCKET } from '@/lib/storage';
 import { supabase } from '@/lib/supabase';
@@ -100,7 +101,7 @@ export default function StoreDetailPage() {
   const initialSelectedProduct = searchParams?.get('product') || '';
 
   // Auth Context: Check logged in user and client role
-  const { user, profile, role, loading: authLoading } = useAuth();
+  const { user, profile, role, loading: authLoading, signOut } = useAuth();
   const [authVerified, setAuthVerified] = useState(false);
 
   // Guard: Without login don't show shop details and list page
@@ -979,6 +980,34 @@ export default function StoreDetailPage() {
             </span>
           </div>
 
+          {user || profile ? (
+            <div className="flex items-center gap-2">
+              <span className="hidden sm:inline-flex items-center gap-1.5 text-xs font-bold text-white bg-blue-700/70 px-2.5 py-1 rounded-sm border border-blue-400/40 truncate max-w-[120px]">
+                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                <span>{profile?.full_name?.split(' ')[0] || user?.email?.split('@')[0] || 'User'}</span>
+              </span>
+              <button
+                onClick={async () => {
+                  await signOut();
+                  showToast('Logged out successfully.');
+                  router.push('/login');
+                }}
+                className="bg-white/20 hover:bg-white/30 text-white font-extrabold text-xs px-2.5 py-1 rounded-sm transition-all flex items-center gap-1"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>Logout</span>
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2">
+              <Link
+                href={`/login?redirect=/store/${storeIdParam}`}
+                className="bg-white text-[#2874f0] hover:bg-slate-100 font-extrabold text-xs px-3 py-1 rounded-sm shadow-sm transition-all"
+              >
+                Login
+              </Link>
+            </div>
+          )}
         </div>
       </header>
 

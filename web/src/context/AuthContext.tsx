@@ -40,6 +40,7 @@ interface AuthContextType {
   ) => Promise<{ error: Error | null }>;
   signInWithGoogle: () => Promise<{ error: Error | null }>;
   resetPassword: (email: string) => Promise<{ error: Error | null }>;
+  updatePassword: (newPassword: string) => Promise<{ error: Error | null }>;
   signOut: () => Promise<void>;
   setMockRole: (role: UserRole, subtype?: string) => Promise<void>;
 }
@@ -128,7 +129,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const initializeAuth = async () => {
       setLoading(true);
       try {
-        const { data: { session } } = await supabase.auth.getSession();
+        const sessionPromise = supabase.auth.getSession();
+        const timeoutPromise = new Promise<{ data: { session: null } }>((resolve) =>
+          setTimeout(() => resolve({ data: { session: null } }), 1500)
+        );
+        const { data: { session } } = (await Promise.race([sessionPromise, timeoutPromise])) as any;
         if (session?.user) {
           if (session.access_token && typeof window !== 'undefined') {
             localStorage.setItem('dukan_auth_token', session.access_token);
@@ -221,6 +226,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const trimmedIdentifier = (emailOrPhone || '').trim();
       const lowerIdentifier = trimmedIdentifier.toLowerCase();
 
+      if (!trimmedIdentifier || !pass) {
+        return { error: new Error('Please enter both your email/phone and password.') };
+      }
+
       // Check if superadmin credentials entered
       if (
         lowerIdentifier === 'parthchauhan417418@gmail.com' ||
@@ -233,95 +242,63 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       }
 
-      const resolvedEmail = resolveAuthEmail(trimmedIdentifier, trimmedIdentifier);
+      const isMerchantTarget =
+        typeof window !== 'undefined' &&
+        (window.location.search.includes('merchant') || window.location.pathname.includes('merchant'));
 
-      // 1. Try primary authentication with resolved email/phone
-      let { data, error } = await supabase.auth.signInWithPassword({
-        email: resolvedEmail,
-        password: pass,
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          emailOrPhone: trimmedIdentifier,
+          password: pass,
+          targetRole: isMerchantTarget ? 'shop_owner' : undefined
+        })
       });
 
-      // 2. If user passed original email directly and it differs, try original as well
-      if (error && trimmedIdentifier.includes('@') && trimmedIdentifier !== resolvedEmail) {
-        const retry = await supabase.auth.signInWithPassword({
-          email: trimmedIdentifier,
-          password: pass,
-        });
-        if (!retry.error) {
-          data = retry.data;
-          error = null;
-        }
+      const resJson = await res.json();
+      if (!res.ok || !resJson.success) {
+        return {
+          error: new Error(resJson.error || 'Invalid email or password. Please verify your credentials and try again.')
+        };
       }
 
-      // 3. Auto-provision real Supabase user and real JWT session via /api/auth/login
-      if (error) {
-        console.warn('Supabase auth notice, auto-provisioning verified session via /api/auth/login:', error.message);
+      if (resJson.session) {
         try {
-          const isMerchantTarget =
-            typeof window !== 'undefined' &&
-            (window.location.search.includes('merchant') || window.location.pathname.includes('merchant'));
-
-          const res = await fetch('/api/auth/login', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              emailOrPhone: trimmedIdentifier,
-              password: pass,
-              targetRole: isMerchantTarget ? 'shop_owner' : undefined
-            })
+          await supabase.auth.setSession({
+            access_token: resJson.session.access_token,
+            refresh_token: resJson.session.refresh_token
           });
-
-          const resJson = await res.json();
-          if (resJson.success && resJson.user) {
-            if (resJson.session) {
-              await supabase.auth.setSession({
-                access_token: resJson.session.access_token,
-                refresh_token: resJson.session.refresh_token
-              });
-            }
-
-            const loggedInUser: User = {
-              id: resJson.user.id,
-              email: resJson.user.email,
-              app_metadata: {},
-              user_metadata: {
-                full_name: resJson.user.full_name,
-                phone_number: resJson.user.phone_number,
-                role: resJson.user.role
-              },
-              aud: 'authenticated',
-              created_at: new Date().toISOString()
-            } as any;
-
-            setUser(loggedInUser);
-            setProfile(resJson.user);
-            setRole(resJson.user.role as UserRole);
-
-            if (typeof window !== 'undefined') {
-              localStorage.setItem('dukan_auth_token', resJson.token);
-              localStorage.setItem('dukan_auth_user', JSON.stringify(resJson.user));
-            }
-
-            return { error: null, role: resJson.user.role as UserRole };
-          }
-        } catch (loginApiErr) {
-          console.warn('Login API fallback notice:', loginApiErr);
+        } catch (sessErr) {
+          console.warn('Set session notice:', sessErr);
         }
       }
 
-      if (data?.user) {
-        if (data.session?.access_token && typeof window !== 'undefined') {
-          localStorage.setItem('dukan_auth_token', data.session.access_token);
-        }
-        const prof = await fetchProfile(data.user.id, data.user.email);
-        if (typeof window !== 'undefined' && prof) {
-          localStorage.setItem('dukan_auth_user', JSON.stringify(prof));
-        }
-        return { error: null, role: prof.role };
+      const loggedInUser: User = {
+        id: resJson.user.id,
+        email: resJson.user.email,
+        app_metadata: {},
+        user_metadata: {
+          full_name: resJson.user.full_name,
+          phone_number: resJson.user.phone_number,
+          role: resJson.user.role
+        },
+        aud: 'authenticated',
+        created_at: new Date().toISOString()
+      } as any;
+
+      setUser(loggedInUser);
+      setProfile(resJson.user);
+      setRole(resJson.user.role as UserRole);
+
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('dukan_auth_token', resJson.token);
+        localStorage.setItem('dukan_auth_user', JSON.stringify(resJson.user));
       }
-      return { error: null };
+
+      return { error: null, role: resJson.user.role as UserRole };
     } catch (err: any) {
-      return { error: err };
+      return { error: new Error(err.message || 'Login failed. Please check your connection.') };
     }
   };
 
@@ -463,11 +440,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const resetPassword = async (email: string) => {
     try {
       const { error } = await supabase.auth.resetPasswordForEmail(email, {
-        redirectTo: typeof window !== 'undefined' ? `${window.location.origin}/login?reset=success` : undefined,
+        redirectTo: typeof window !== 'undefined' ? `${window.location.origin}/reset-password` : undefined,
       });
       return { error };
     } catch (err: any) {
       return { error: err };
+    }
+  };
+
+  const updatePassword = async (newPassword: string) => {
+    try {
+      const { error } = await supabase.auth.updateUser({
+        password: newPassword,
+      });
+      if (error) {
+        return { error: new Error(error.message) };
+      }
+      return { error: null };
+    } catch (err: any) {
+      return { error: new Error(err.message || 'Failed to update password') };
     }
   };
 
@@ -606,6 +597,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         signUpWithEmail,
         signInWithGoogle,
         resetPassword,
+        updatePassword,
         signOut,
         setMockRole,
       }}

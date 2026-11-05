@@ -5,6 +5,7 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth, UserRole } from '@/context/AuthContext';
+import { useToast } from '@/context/ToastContext';
 import {
   Store,
   User,
@@ -33,6 +34,7 @@ function SignupForm() {
   const searchParams = useSearchParams();
   const redirectUrl = searchParams.get('redirect');
   const { signUpWithEmail, signInWithGoogle } = useAuth();
+  const { showToast } = useToast();
 
   const [role, setRole] = useState<UserRole>('customer');
   const [offeringType, setOfferingType] = useState<BusinessOfferingType>('product_selling');
@@ -153,10 +155,14 @@ function SignupForm() {
     );
 
     if (error) {
-      setErrorMsg(error.message || 'Signup failed. Please try again.');
+      const err = error.message || 'Signup failed. Please try again.';
+      setErrorMsg(err);
+      showToast('error', err);
       setLoading(false);
       return;
     }
+
+    showToast('success', 'Account created successfully! Welcome to Dukan Bari.');
 
     if (redirectUrl) {
       router.push(redirectUrl);

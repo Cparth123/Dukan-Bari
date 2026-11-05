@@ -4,6 +4,7 @@ import React, { useState, useEffect, Suspense } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { useAuth } from '@/context/AuthContext';
+import { useToast } from '@/context/ToastContext';
 import { useRouter, useSearchParams } from 'next/navigation';
 import InteractiveGoogleRadarMap from '@/components/InteractiveGoogleRadarMap';
 import {
@@ -92,6 +93,7 @@ interface RealStore {
 
 function ExploreContent() {
   const { user, profile, loading: authLoading, signOut } = useAuth();
+  const { showToast } = useToast();
   const router = useRouter();
   const searchParams = useSearchParams();
 
@@ -407,15 +409,40 @@ function ExploreContent() {
               </button>
             </div>
 
-            <button
-              onClick={() => {
-                signOut();
-                router.push('/login');
-              }}
-              className="text-white hover:text-blue-100 text-xs font-bold px-2 py-1 cursor-pointer"
-            >
-              Log out
-            </button>
+            {user || profile ? (
+              <div className="flex items-center gap-2">
+                <span className="hidden sm:inline-flex items-center gap-1.5 text-xs font-bold text-white bg-blue-700/70 px-2.5 py-1 rounded-sm border border-blue-400/40 truncate max-w-[120px]">
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                  <span>{profile?.full_name?.split(' ')[0] || user?.email?.split('@')[0] || 'User'}</span>
+                </span>
+                <button
+                  onClick={async () => {
+                    await signOut();
+                    showToast('info', 'Logged out successfully.');
+                    router.push('/login');
+                  }}
+                  className="bg-white/20 hover:bg-white/30 text-white font-extrabold text-xs px-2.5 py-1 rounded-sm transition-all flex items-center gap-1"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Logout</span>
+                </button>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2">
+                <Link
+                  href="/login"
+                  className="bg-white text-[#2874f0] hover:bg-slate-100 font-extrabold text-xs px-3 py-1 rounded-sm shadow-sm transition-all"
+                >
+                  Login
+                </Link>
+                <Link
+                  href="/signup"
+                  className="bg-[#ffe500] hover:bg-[#f5b500] text-slate-900 font-black text-xs px-3 py-1 rounded-sm shadow-sm transition-all"
+                >
+                  Sign Up
+                </Link>
+              </div>
+            )}
           </div>
         </div>
       </header>

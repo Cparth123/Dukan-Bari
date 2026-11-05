@@ -1,0 +1,42 @@
+{
+  "expo": {
+    "name": "Dukan Bari Partner",
+    "slug": "dukan-bari-store",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "image": "./assets/splash.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#fb641b"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.dukanbari.storepartner"
+    },
+    "android": {
+      "supportsTablet": true,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#fb641b"
+      },
+      "package": "com.dukanbari.storepartner",
+      "permissions": [
+        "INTERNET",
+        "ACCESS_NETWORK_STATE",
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_COARSE_LOCATION",
+        "POST_NOTIFICATIONS"
+      ]
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "a23e2912-cf01-4bed-9217-c176335aff4b"
+      }
+    }
+  }
+}
