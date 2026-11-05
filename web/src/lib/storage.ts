@@ -108,8 +108,15 @@ export async function uploadImageToSupabase(
       if (existingUrl) formData.append('existingUrl', existingUrl);
       if (customName) formData.append('customName', customName);
 
+      const uploadHeaders: Record<string, string> = {};
+      if (typeof window !== 'undefined') {
+        const token = localStorage.getItem('dukan_auth_token') || localStorage.getItem('dukan_admin_token');
+        if (token) uploadHeaders['Authorization'] = `Bearer ${token}`;
+      }
+
       const serverRes = await fetch('/api/upload', {
         method: 'POST',
+        headers: uploadHeaders,
         body: formData,
       });
 

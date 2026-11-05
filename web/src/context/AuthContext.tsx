@@ -47,6 +47,33 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+// Synchronize JWT auth token in both localStorage and HTTP cookie for server-side & middleware auth
+function persistAuthToken(token: string, userObj?: any) {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem('dukan_auth_token', token);
+    if (userObj) {
+      localStorage.setItem('dukan_auth_user', JSON.stringify(userObj));
+    }
+    document.cookie = `dukan_auth_token=${encodeURIComponent(token)}; path=/; max-age=604800; SameSite=Lax`;
+  } catch (e) {
+    console.warn('Storage sync error:', e);
+  }
+}
+
+function clearAuthToken() {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.removeItem('dukan_auth_token');
+    localStorage.removeItem('dukan_admin_token');
+    localStorage.removeItem('dukan_auth_user');
+    document.cookie = 'dukan_auth_token=; path=/; max-age=0; SameSite=Lax';
+    document.cookie = 'dukan_admin_token=; path=/; max-age=0; SameSite=Lax';
+  } catch (e) {
+    console.warn('Storage clear error:', e);
+  }
+}
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -131,8 +158,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       try {
         const { data: { session } } = await supabase.auth.getSession();
         if (session?.user) {
-          if (session.access_token && typeof window !== 'undefined') {
-            localStorage.setItem('dukan_auth_token', session.access_token);
+          if (session.access_token) {
+            persistAuthToken(session.access_token);
           }
           setUser(session.user);
           await fetchProfile(session.user.id, session.user.email);
@@ -175,17 +202,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const { data: authListener } = supabase.auth.onAuthStateChange(async (event, session) => {
       if (session?.user) {
-        if (session.access_token && typeof window !== 'undefined') {
-          localStorage.setItem('dukan_auth_token', session.access_token);
+        if (session.access_token) {
+          persistAuthToken(session.access_token);
         }
         setUser(session.user);
         await fetchProfile(session.user.id, session.user.email);
       } else if (event === 'SIGNED_OUT') {
-        if (typeof window !== 'undefined') {
-          localStorage.removeItem('dukan_auth_token');
-          localStorage.removeItem('dukan_admin_token');
-          localStorage.removeItem('dukan_auth_user');
-        }
+        clearAuthToken();
         setUser(null);
         setProfile(null);
         setRole(null);
@@ -287,10 +310,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setProfile(resJson.user);
       setRole(resJson.user.role as UserRole);
 
-      if (typeof window !== 'undefined') {
-        localStorage.setItem('dukan_auth_token', resJson.token);
-        localStorage.setItem('dukan_auth_user', JSON.stringify(resJson.user));
-      }
+      persistAuthToken(resJson.token, resJson.user);
 
       return { error: null, role: resJson.user.role as UserRole };
     } catch (err: any) {
@@ -368,14 +388,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
         if (!signInRes.error && signInRes.data.session) {
           signedIn = true;
-          if (signInRes.data.session.access_token && typeof window !== 'undefined') {
-            localStorage.setItem('dukan_auth_token', signInRes.data.session.access_token);
-          }
           if (signInRes.data.user) {
             setUser(signInRes.data.user);
             const prof = await fetchProfile(signInRes.data.user.id, signInRes.data.user.email);
-            if (prof && typeof window !== 'undefined') {
-              localStorage.setItem('dukan_auth_user', JSON.stringify(prof));
+            if (signInRes.data.session.access_token) {
+              persistAuthToken(signInRes.data.session.access_token, prof);
             }
           }
         }
@@ -490,10 +507,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setProfile(superProfile);
       setRole('superadmin');
 
+      persistAuthToken(data.token, superProfile);
       if (typeof window !== 'undefined') {
         localStorage.setItem('dukan_admin_token', data.token);
-        localStorage.setItem('dukan_auth_token', data.token);
-        localStorage.setItem('dukan_auth_user', JSON.stringify(superProfile));
+        document.cookie = `dukan_admin_token=${encodeURIComponent(data.token)}; path=/; max-age=86400; SameSite=Lax`;
       }
 
       return { error: null, role: 'superadmin' as UserRole };
@@ -508,11 +525,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch (e) {
       console.warn('Sign out notice:', e);
     }
-    if (typeof window !== 'undefined') {
-      localStorage.removeItem('dukan_auth_token');
-      localStorage.removeItem('dukan_admin_token');
-      localStorage.removeItem('dukan_auth_user');
-    }
+    clearAuthToken();
     setUser(null);
     setProfile(null);
     setRole(null);
@@ -568,11 +581,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setUser(realUser);
         setProfile(data.user);
         setRole(data.user.role as UserRole);
-        if (typeof window !== 'undefined') {
-          localStorage.setItem('dukan_auth_token', data.token);
-          localStorage.setItem('dukan_auth_user', JSON.stringify(data.user));
-          if (newRole === 'superadmin') {
+        persistAuthToken(data.token, data.user);
+        if (newRole === 'superadmin') {
+          if (typeof window !== 'undefined') {
             localStorage.setItem('dukan_admin_token', data.token);
+            document.cookie = `dukan_admin_token=${encodeURIComponent(data.token)}; path=/; max-age=86400; SameSite=Lax`;
           }
         }
       }

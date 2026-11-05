@@ -4,6 +4,7 @@
  */
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { getAuthHeaders } from '@/lib/storeService';
 
 // ─────────────────────────────────────────────────────────────
 // QUERY KEYS (centralised to prevent typos & allow invalidation)
@@ -93,7 +94,7 @@ export function useAddProduct() {
     mutationFn: async (productData: Record<string, any>) => {
       const res = await fetch('/api/products', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(),
         body: JSON.stringify(productData),
       });
       const json = await res.json();
@@ -112,7 +113,7 @@ export function useUpdateProduct() {
     mutationFn: async (productData: Record<string, any> & { id: string }) => {
       const res = await fetch('/api/products', {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(),
         body: JSON.stringify(productData),
       });
       const json = await res.json();
@@ -131,6 +132,7 @@ export function useDeleteProduct(storeId?: string) {
     mutationFn: async (productId: string) => {
       const res = await fetch(`/api/products?id=${encodeURIComponent(productId)}`, {
         method: 'DELETE',
+        headers: getAuthHeaders(),
       });
       const json = await res.json();
       if (!json.success) throw new Error(json.error || 'Delete product failed');
@@ -165,7 +167,7 @@ export function useAddOffer() {
     mutationFn: async (offerData: Record<string, any>) => {
       const res = await fetch('/api/offers', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(),
         body: JSON.stringify(offerData),
       });
       const json = await res.json();
@@ -184,6 +186,7 @@ export function useDeleteOffer(storeId?: string) {
     mutationFn: async (offerId: string) => {
       const res = await fetch(`/api/offers?id=${encodeURIComponent(offerId)}`, {
         method: 'DELETE',
+        headers: getAuthHeaders(),
       });
       const json = await res.json();
       if (!json.success) throw new Error(json.error || 'Delete offer failed');
@@ -243,7 +246,7 @@ export function useSendMessage() {
     }) => {
       const res = await fetch('/api/messages', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(),
         body: JSON.stringify(payload),
       });
       const json = await res.json();
@@ -266,7 +269,7 @@ export function useSyncStore() {
     mutationFn: async (storeData: Record<string, any>) => {
       const res = await fetch('/api/store', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(),
         body: JSON.stringify(storeData),
       });
       const json = await res.json();

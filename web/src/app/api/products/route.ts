@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin, isValidUuid } from '@/lib/supabase';
 import { extractStoragePath } from '@/lib/storage';
+import { extractTokenFromRequest, verifyJwtToken } from '@/lib/jwt';
 
 export const dynamic = 'force-dynamic';
 
@@ -40,6 +41,19 @@ export async function POST(request: Request) {
     if (storeId && storeId.length > 20 && storeId !== 'my-store' && storeId !== 'store-1') {
       const { data: checkStore } = await supabaseAdmin.from('stores').select('id').eq('id', storeId).maybeSingle();
       if (checkStore?.id) validStore = true;
+    }
+
+    // Try resolving store from JWT token
+    const token = extractTokenFromRequest(request);
+    let authUser = null;
+    if (token) {
+      const auth = await verifyJwtToken(token);
+      if (auth.valid && auth.user) authUser = auth.user;
+    }
+
+    if (!validStore && authUser?.store_id) {
+      storeId = authUser.store_id;
+      validStore = true;
     }
 
     if (!validStore) {

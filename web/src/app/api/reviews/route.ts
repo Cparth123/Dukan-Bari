@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin, isValidUuid } from '@/lib/supabase';
+import { extractTokenFromRequest, verifyJwtToken } from '@/lib/jwt';
 
 export const dynamic = 'force-dynamic';
 
@@ -49,7 +50,17 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const body = await request.json();
-    const { store_id, user_id, user_name, rating, comment } = body;
+    let { store_id, user_id, user_name, rating, comment } = body;
+
+    // Validate and enrich from JWT token if present
+    const token = extractTokenFromRequest(request);
+    if (token) {
+      const auth = await verifyJwtToken(token);
+      if (auth.valid && auth.user) {
+        user_id = auth.user.id;
+        if (auth.user.full_name) user_name = auth.user.full_name;
+      }
+    }
 
     if (!store_id || !user_id || !rating) {
       return NextResponse.json(

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin, isValidUuid } from '@/lib/supabase';
+import { extractTokenFromRequest, verifyJwtToken } from '@/lib/jwt';
 
 export const dynamic = 'force-dynamic';
 
@@ -59,6 +60,15 @@ export async function POST(request: Request) {
   try {
     const body = await request.json();
     let { store_id, customer_id, initial_message } = body;
+
+    // Derive customer_id from JWT token if not explicitly provided
+    const token = extractTokenFromRequest(request);
+    if (!customer_id && token) {
+      const auth = await verifyJwtToken(token);
+      if (auth.valid && auth.user) {
+        customer_id = auth.user.id;
+      }
+    }
 
     if (!customer_id) {
       return NextResponse.json({ success: false, error: 'Authentication required. Customer must be logged in.' }, { status: 401 });

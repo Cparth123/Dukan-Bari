@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/context/AuthContext';
 import { useRouter } from 'next/navigation';
+import { getAuthHeaders } from '@/lib/storeService';
 import {
   ShieldCheck,
   Store,
@@ -131,7 +132,7 @@ export default function SuperadminPortal() {
   const fetchStores = async () => {
     setLoadingStores(true);
     try {
-      const res = await fetch('/api/stores', { cache: 'no-store' });
+      const res = await fetch('/api/stores', { cache: 'no-store', headers: getAuthHeaders() });
       const data = await res.json();
       if (data.success && Array.isArray(data.stores)) {
         setStores(data.stores);
@@ -154,7 +155,7 @@ export default function SuperadminPortal() {
     try {
       const res = await fetch('/api/store', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(),
         body: JSON.stringify({
           id: store.id,
           verification_status: newStatus
@@ -187,7 +188,7 @@ export default function SuperadminPortal() {
     try {
       const res = await fetch('/api/store', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(),
         body: JSON.stringify(newStore)
       });
       const data = await res.json();
@@ -225,7 +226,7 @@ export default function SuperadminPortal() {
     try {
       const res = await fetch('/api/store', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(),
         body: JSON.stringify(currentEditStore)
       });
       const data = await res.json();

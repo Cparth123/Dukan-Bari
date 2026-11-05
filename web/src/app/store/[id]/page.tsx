@@ -45,7 +45,8 @@ import {
   sendDirectMessage,
   playNotificationChime,
   DbStore,
-  DbProduct
+  DbProduct,
+  getAuthHeaders
 } from '@/lib/storeService';
 import { getSocket, joinConversation, sendChatMessage } from '@/lib/socket';
 
@@ -903,7 +904,7 @@ export default function StoreDetailPage() {
     try {
       const res = await fetch('/api/reviews', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(),
         body: JSON.stringify({
           store_id: currentStore.id,
           user_id: user.id,

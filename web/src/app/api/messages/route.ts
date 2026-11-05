@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin, isValidUuid } from '@/lib/supabase';
+import { extractTokenFromRequest, verifyJwtToken } from '@/lib/jwt';
 
 export const dynamic = 'force-dynamic';
 
@@ -61,6 +62,15 @@ export async function POST(request: Request) {
   try {
     const body = await request.json();
     let { conversation_id, sender_id, content, message_type = 'text', media_url, metadata = {} } = body;
+
+    // Derive sender_id from JWT token if not provided
+    const token = extractTokenFromRequest(request);
+    if (!sender_id && token) {
+      const auth = await verifyJwtToken(token);
+      if (auth.valid && auth.user) {
+        sender_id = auth.user.id;
+      }
+    }
 
     if (!conversation_id || (!content && !media_url)) {
       return NextResponse.json({ success: false, error: 'conversation_id and content required' }, { status: 400 });

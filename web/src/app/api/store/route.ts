@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin, supabase, isValidUuid, supabaseUrl } from '@/lib/supabase';
 import { extractStoragePath } from '@/lib/storage';
+import { extractTokenFromRequest, verifyJwtToken } from '@/lib/jwt';
 
 export const dynamic = 'force-dynamic';
 
@@ -108,12 +109,26 @@ export async function POST(request: Request) {
 
     // Check if updating an existing store by id or owner_id
     let targetStoreId = (body.id && body.id.length > 20 && body.id !== 'my-store' && body.id !== 'store-1') ? body.id : null;
+    let effectiveOwnerId = body.owner_id;
 
-    if (!targetStoreId && body.owner_id) {
+    if (!effectiveOwnerId) {
+      const token = extractTokenFromRequest(request);
+      if (token) {
+        const auth = await verifyJwtToken(token);
+        if (auth.valid && auth.user) {
+          effectiveOwnerId = auth.user.id;
+          if (!targetStoreId && auth.user.store_id) {
+            targetStoreId = auth.user.store_id;
+          }
+        }
+      }
+    }
+
+    if (!targetStoreId && effectiveOwnerId) {
       const { data: existingByOwner } = await supabaseAdmin
         .from('stores')
         .select('id')
-        .eq('owner_id', body.owner_id)
+        .eq('owner_id', effectiveOwnerId)
         .maybeSingle();
       if (existingByOwner?.id) {
         targetStoreId = existingByOwner.id;
