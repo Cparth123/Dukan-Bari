@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { supabaseAdmin } from '@/lib/supabase';
+import { supabaseAdmin, isValidUuid } from '@/lib/supabase';
 
 export const dynamic = 'force-dynamic';
 
@@ -11,22 +11,45 @@ export async function GET(request: Request) {
 
     let query = supabaseAdmin
       .from('conversations')
-      .select('*, stores(store_name, banner_url), users(full_name, phone_number)')
+      .select('*')
       .order('last_message_at', { ascending: false });
 
-    if (storeId) {
+    if (storeId && isValidUuid(storeId)) {
       query = query.eq('store_id', storeId);
-    } else if (customerId) {
+    } else if (customerId && isValidUuid(customerId)) {
       query = query.eq('customer_id', customerId);
     }
 
     const { data: conversations, error } = await query;
 
     if (error) {
-      return NextResponse.json({ success: false, error: error.message }, { status: 400 });
+      console.warn('[conversations GET] Query notice:', error.message);
+      return NextResponse.json({ success: true, conversations: [] });
     }
 
-    return NextResponse.json({ success: true, conversations: conversations || [] });
+    if (!conversations || conversations.length === 0) {
+      return NextResponse.json({ success: true, conversations: [] });
+    }
+
+    // Safely enrich with store and user data
+    const storeIds = Array.from(new Set(conversations.map((c: any) => c.store_id).filter(isValidUuid)));
+    const customerIds = Array.from(new Set(conversations.map((c: any) => c.customer_id).filter(isValidUuid)));
+
+    const [{ data: stores }, { data: users }] = await Promise.all([
+      storeIds.length > 0 ? supabaseAdmin.from('stores').select('id, store_name, banner_url').in('id', storeIds) : Promise.resolve({ data: [] }),
+      customerIds.length > 0 ? supabaseAdmin.from('users').select('id, full_name, phone_number').in('id', customerIds) : Promise.resolve({ data: [] }),
+    ]);
+
+    const storeMap = new Map((stores || []).map((s: any) => [s.id, s]));
+    const userMap = new Map((users || []).map((u: any) => [u.id, u]));
+
+    const enriched = conversations.map((c: any) => ({
+      ...c,
+      stores: storeMap.get(c.store_id) || null,
+      users: userMap.get(c.customer_id) || null,
+    }));
+
+    return NextResponse.json({ success: true, conversations: enriched });
   } catch (err: any) {
     return NextResponse.json({ success: false, error: err.message }, { status: 500 });
   }

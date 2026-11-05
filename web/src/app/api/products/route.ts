@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { supabaseAdmin } from '@/lib/supabase';
+import { supabaseAdmin, isValidUuid } from '@/lib/supabase';
 import { extractStoragePath } from '@/lib/storage';
 
 export const dynamic = 'force-dynamic';
@@ -11,7 +11,7 @@ export async function GET(request: Request) {
 
     let query = supabaseAdmin.from('products').select('*').order('created_at', { ascending: false });
 
-    if (storeId && storeId !== 'my-store' && storeId !== 'store-1') {
+    if (storeId && isValidUuid(storeId)) {
       query = query.eq('store_id', storeId);
     }
 
@@ -104,8 +104,8 @@ export async function PUT(request: Request) {
   try {
     const body = await request.json();
 
-    if (!body.id) {
-      return NextResponse.json({ success: false, error: 'Product id is required for update' }, { status: 400 });
+    if (!body.id || !isValidUuid(body.id)) {
+      return NextResponse.json({ success: false, error: 'Valid product id is required for update' }, { status: 400 });
     }
 
     const price = Number(body.price) || 0;
@@ -168,8 +168,8 @@ export async function DELETE(request: Request) {
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id');
 
-    if (!id) {
-      return NextResponse.json({ success: false, error: 'Product id is required' }, { status: 400 });
+    if (!id || !isValidUuid(id)) {
+      return NextResponse.json({ success: false, error: 'Valid product id is required' }, { status: 400 });
     }
 
     // 1. Fetch product first to extract its Supabase storage image_url

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { supabaseAdmin } from '@/lib/supabase';
+import { supabaseAdmin, supabaseUrl } from '@/lib/supabase';
 
 export const dynamic = 'force-dynamic';
 
@@ -93,7 +93,7 @@ export async function POST(request: NextRequest) {
 
     const basePublicUrl =
       publicData?.publicUrl ||
-      `https://ynfglaxkvocijjnrgobl.supabase.co/storage/v1/object/public/${SUPABASE_STORE_BUCKET}/${targetPath}`;
+      `${supabaseUrl}/storage/v1/object/public/${SUPABASE_STORE_BUCKET}/${targetPath}`;
 
     // Append timestamp query parameter to bust browser cache immediately upon image replacement
     const finalUrl = `${basePublicUrl}?t=${Date.now()}`;

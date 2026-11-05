@@ -56,14 +56,22 @@ export async function GET(request: Request) {
     }
 
     // 3. Fetch active deals/offers for the returned stores
-    const { data: allOffers, error: offersError } = await supabaseAdmin
-      .from('offers')
+    let allOffers: any[] = [];
+    const { data: directOffers, error: offersError } = await supabaseAdmin
+      .from('announcements_and_offers')
       .select('*')
       .in('store_id', storeIds)
       .eq('is_active', true);
 
-    if (offersError) {
-      console.warn('[API /api/stores] Offers fetch warning:', offersError.message);
+    if (directOffers && directOffers.length > 0) {
+      allOffers = directOffers;
+    } else {
+      const { data: viewOffers } = await supabaseAdmin
+        .from('offers')
+        .select('*')
+        .in('store_id', storeIds)
+        .eq('is_active', true);
+      if (viewOffers) allOffers = viewOffers;
     }
 
     // 4. Map products and offers to each store, calculate real distance if user coordinates provided

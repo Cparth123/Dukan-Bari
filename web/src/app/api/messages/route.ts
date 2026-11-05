@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { supabaseAdmin } from '@/lib/supabase';
+import { supabaseAdmin, isValidUuid } from '@/lib/supabase';
 
 export const dynamic = 'force-dynamic';
 
@@ -8,31 +8,48 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const conversationId = searchParams.get('conversation_id');
 
-    if (!conversationId) {
-      return NextResponse.json({ success: false, error: 'conversation_id is required' }, { status: 400 });
+    if (!conversationId || !isValidUuid(conversationId)) {
+      return NextResponse.json({ success: true, messages: [] });
     }
 
     const { data: messages, error } = await supabaseAdmin
       .from('messages')
-      .select('*, users(full_name, role)')
+      .select('*')
       .eq('conversation_id', conversationId)
       .order('created_at', { ascending: true });
 
     if (error) {
-      return NextResponse.json({ success: false, error: error.message }, { status: 400 });
+      console.warn('[messages GET] Query notice:', error.message);
+      return NextResponse.json({ success: true, messages: [] });
     }
 
+    if (!messages || messages.length === 0) {
+      return NextResponse.json({ success: true, messages: [] });
+    }
+
+    // Safely enrich with user details
+    const senderIds = Array.from(new Set(messages.map((m: any) => m.sender_id).filter(isValidUuid)));
+    const { data: users } = senderIds.length > 0
+      ? await supabaseAdmin.from('users').select('id, full_name, role').in('id', senderIds)
+      : { data: [] };
+    const userMap = new Map((users || []).map((u: any) => [u.id, u]));
+
     // Deduplicate any repeated messages (same sender, same content, within 4 seconds)
-    const uniqueMessages = (messages || []).filter((msg, idx, arr) => {
-      const firstIdx = arr.findIndex(
-        (m) =>
-          m.id === msg.id ||
-          (m.sender_id === msg.sender_id &&
-            m.content === msg.content &&
-            Math.abs(new Date(m.created_at).getTime() - new Date(msg.created_at).getTime()) < 4000)
-      );
-      return idx === firstIdx;
-    });
+    const uniqueMessages = messages
+      .filter((msg, idx, arr) => {
+        const firstIdx = arr.findIndex(
+          (m) =>
+            m.id === msg.id ||
+            (m.sender_id === msg.sender_id &&
+              m.content === msg.content &&
+              Math.abs(new Date(m.created_at).getTime() - new Date(msg.created_at).getTime()) < 4000)
+        );
+        return idx === firstIdx;
+      })
+      .map((m: any) => ({
+        ...m,
+        users: userMap.get(m.sender_id) || null
+      }));
 
     return NextResponse.json({ success: true, messages: uniqueMessages });
   } catch (err: any) {

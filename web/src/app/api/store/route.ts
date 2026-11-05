@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { supabaseAdmin, supabase } from '@/lib/supabase';
+import { supabaseAdmin, supabase, isValidUuid, supabaseUrl } from '@/lib/supabase';
 import { extractStoragePath } from '@/lib/storage';
 
 export const dynamic = 'force-dynamic';
@@ -29,10 +29,13 @@ export async function GET(request: Request) {
 
     let query = supabaseAdmin.from('stores').select('*');
 
-    if (id && id !== 'my-store' && id !== 'store-1') {
+    if (id && isValidUuid(id)) {
       query = query.eq('id', id);
-    } else if (ownerId) {
+    } else if (ownerId && isValidUuid(ownerId)) {
       query = query.eq('owner_id', ownerId);
+    } else if (id && id !== 'my-store' && id !== 'store-1') {
+      const searchName = id.replace(/[-_]/g, ' ').trim();
+      query = query.ilike('store_name', `%${searchName}%`).limit(1);
     } else {
       // Return the most recent store or match
       query = query.order('created_at', { ascending: false }).limit(1);
@@ -67,7 +70,7 @@ export async function GET(request: Request) {
           .list('banners');
         const matched = bannerFiles?.find((f) => f.name.includes(finalStore.id));
         if (matched) {
-          resolvedBannerUrl = `https://ynfglaxkvocijjnrgobl.supabase.co/storage/v1/object/public/Store/banners/${matched.name}`;
+          resolvedBannerUrl = `${supabaseUrl}/storage/v1/object/public/Store/banners/${matched.name}`;
           // Persist auto-healed URL to stores table
           await supabaseAdmin.from('stores').update({ banner_url: resolvedBannerUrl }).eq('id', finalStore.id);
         }

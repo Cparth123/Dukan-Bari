@@ -129,11 +129,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const initializeAuth = async () => {
       setLoading(true);
       try {
-        const sessionPromise = supabase.auth.getSession();
-        const timeoutPromise = new Promise<{ data: { session: null } }>((resolve) =>
-          setTimeout(() => resolve({ data: { session: null } }), 1500)
-        );
-        const { data: { session } } = (await Promise.race([sessionPromise, timeoutPromise])) as any;
+        const { data: { session } } = await supabase.auth.getSession();
         if (session?.user) {
           if (session.access_token && typeof window !== 'undefined') {
             localStorage.setItem('dukan_auth_token', session.access_token);

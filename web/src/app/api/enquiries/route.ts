@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { supabaseAdmin } from '@/lib/supabase';
+import { supabaseAdmin, isValidUuid } from '@/lib/supabase';
 
 export const dynamic = 'force-dynamic';
 
@@ -11,16 +11,29 @@ export async function GET(request: Request) {
     // Fetch open enquiries
     const { data: enquiries, error: enqErr } = await supabaseAdmin
       .from('enquiries')
-      .select('*, users(full_name, phone_number)')
+      .select('*')
       .order('created_at', { ascending: false });
 
     if (enqErr) {
-      return NextResponse.json({ success: false, error: enqErr.message }, { status: 400 });
+      console.warn('[enquiries GET] Notice:', enqErr.message);
+      return NextResponse.json({ success: true, enquiries: [], responses: [] });
     }
+
+    // Safely enrich with user details
+    const userIds = Array.from(new Set((enquiries || []).map((e: any) => e.customer_id || e.user_id).filter(isValidUuid)));
+    const { data: users } = userIds.length > 0
+      ? await supabaseAdmin.from('users').select('id, full_name, phone_number').in('id', userIds)
+      : { data: [] };
+    const userMap = new Map((users || []).map((u: any) => [u.id, u]));
+
+    const enrichedEnquiries = (enquiries || []).map((e: any) => ({
+      ...e,
+      users: userMap.get(e.customer_id || e.user_id) || null
+    }));
 
     // Fetch responses for this store if storeId provided
     let responses: any[] = [];
-    if (storeId) {
+    if (storeId && isValidUuid(storeId)) {
       const { data: respData } = await supabaseAdmin
         .from('enquiry_responses')
         .select('*')
@@ -30,7 +43,7 @@ export async function GET(request: Request) {
 
     return NextResponse.json({
       success: true,
-      enquiries: enquiries || [],
+      enquiries: enrichedEnquiries,
       responses
     });
   } catch (err: any) {

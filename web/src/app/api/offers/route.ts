@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { supabaseAdmin } from '@/lib/supabase';
+import { supabaseAdmin, isValidUuid } from '@/lib/supabase';
 import { extractStoragePath } from '@/lib/storage';
 
 export const dynamic = 'force-dynamic';
@@ -11,7 +11,7 @@ export async function GET(request: Request) {
 
     let query = supabaseAdmin.from('announcements_and_offers').select('*').order('created_at', { ascending: false });
 
-    if (storeId && storeId !== 'my-store' && storeId !== 'store-1') {
+    if (storeId && isValidUuid(storeId)) {
       query = query.eq('store_id', storeId);
     }
 
@@ -84,8 +84,8 @@ export async function PUT(request: Request) {
   try {
     const body = await request.json();
 
-    if (!body.id) {
-      return NextResponse.json({ success: false, error: 'Offer id is required' }, { status: 400 });
+    if (!body.id || !isValidUuid(body.id)) {
+      return NextResponse.json({ success: false, error: 'Valid offer id is required' }, { status: 400 });
     }
 
     const updatePayload: any = {
@@ -123,8 +123,8 @@ export async function DELETE(request: Request) {
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id');
 
-    if (!id) {
-      return NextResponse.json({ success: false, error: 'Offer id is required' }, { status: 400 });
+    if (!id || !isValidUuid(id)) {
+      return NextResponse.json({ success: false, error: 'Valid offer id is required' }, { status: 400 });
     }
 
     // 1. Fetch offer to get associated banner_image in Supabase storage

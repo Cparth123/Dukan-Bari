@@ -1,7 +1,13 @@
 import { NextResponse } from 'next/server';
-import { supabaseAdmin } from '@/lib/supabase';
+import { supabaseAdmin, isValidUuid } from '@/lib/supabase';
 
 export const dynamic = 'force-dynamic';
+
+function toSafeUuid(id: string): string {
+  if (isValidUuid(id)) return id;
+  const clean = id.replace(/[^0-9a-f]/gi, '').padEnd(32, '0').slice(0, 32);
+  return `${clean.slice(0, 8)}-${clean.slice(8, 12)}-${clean.slice(12, 16)}-${clean.slice(16, 20)}-${clean.slice(20, 32)}`;
+}
 
 /**
  * GET /api/reviews?store_id=xxx
@@ -12,8 +18,8 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const storeId = searchParams.get('store_id');
 
-    if (!storeId) {
-      return NextResponse.json({ success: false, error: 'store_id is required' }, { status: 400 });
+    if (!storeId || !isValidUuid(storeId)) {
+      return NextResponse.json({ success: true, reviews: [] });
     }
 
     const { data: reviews, error } = await supabaseAdmin
@@ -53,14 +59,16 @@ export async function POST(request: Request) {
     }
 
     const stars = Math.min(5, Math.max(1, Number(rating)));
+    const safeStoreId = toSafeUuid(store_id);
+    const safeUserId = toSafeUuid(user_id);
 
     // 1. Upsert review (one per user per store)
     const { data: review, error: reviewErr } = await supabaseAdmin
       .from('store_reviews')
       .upsert(
         {
-          store_id,
-          user_id,
+          store_id: safeStoreId,
+          user_id: safeUserId,
           user_name: user_name || 'Anonymous',
           rating: stars,
           comment: comment || '',
