@@ -53,18 +53,23 @@ function LoginForm() {
 
     showToast('success', 'Logged in successfully! Welcome to Dukan Bari.');
 
-    if (redirectUrl) {
-      router.push(redirectUrl);
+    // Route based on role: Shopkeepers always go to /merchant dashboard
+    if (role === 'shop_owner' || (role as unknown as string) === 'dukandar') {
+      router.push('/merchant');
       return;
     }
 
     if (role === 'superadmin') {
       router.push('/admin');
-    } else if (role === 'shop_owner') {
-      router.push('/merchant');
-    } else {
-      router.push('/explore');
+      return;
     }
+
+    if (redirectUrl && !redirectUrl.includes('/merchant') && !redirectUrl.includes('/admin')) {
+      router.push(redirectUrl);
+      return;
+    }
+
+    router.push('/explore');
   };
 
   const handleGoogleSignIn = async () => {

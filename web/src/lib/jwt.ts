@@ -1,5 +1,5 @@
-import { supabaseAdmin, supabase } from '@/lib/supabase';
 import { NextResponse } from 'next/server';
+import { BACKEND_URL } from '@/lib/serverBackend';
 
 export interface VerifiedUser {
   id: string;
@@ -20,7 +20,7 @@ export interface JwtVerifyResult {
 /**
  * Extracts JWT token from Request:
  * 1. Checks 'Authorization: Bearer <token>' header
- * 2. Checks Cookie 'dukan_auth_token' or 'sb-access-token'
+ * 2. Checks Cookie 'dukan_auth_token' or 'dukan_admin_token'
  */
 export function extractTokenFromRequest(req: Request): string | null {
   const authHeader = req.headers.get('authorization') || req.headers.get('Authorization');
@@ -31,7 +31,7 @@ export function extractTokenFromRequest(req: Request): string | null {
 
   // Fallback to cookie
   const cookieHeader = req.headers.get('cookie') || '';
-  const match = cookieHeader.match(/(?:^|;\s*)(?:dukan_auth_token|sb-access-token|dukan_admin_token)=([^;]+)/i);
+  const match = cookieHeader.match(/(?:^|;\s*)(?:dukan_auth_token|dukan_admin_token)=([^;]+)/i);
   if (match && match[1]) {
     return decodeURIComponent(match[1].trim());
   }
@@ -40,14 +40,14 @@ export function extractTokenFromRequest(req: Request): string | null {
 }
 
 /**
- * Verifies JWT token via Supabase Auth or Superadmin token verification.
+ * Verifies JWT token via Node.js Backend or Superadmin credentials.
  */
 export async function verifyJwtToken(token: string | null): Promise<JwtVerifyResult> {
   if (!token) {
     return { valid: false, error: 'No authentication token provided.' };
   }
 
-  // Check Superadmin custom session token
+  // 1. Check Superadmin custom session token
   if (token.startsWith('admin_token_')) {
     try {
       const base64Part = token.replace('admin_token_', '');
@@ -63,66 +63,91 @@ export async function verifyJwtToken(token: string | null): Promise<JwtVerifyRes
             email: expectedEmail,
             full_name: 'Parth Chauhan (Superadmin)',
             role: 'superadmin',
-            is_superadmin: true
-          }
+            is_superadmin: true,
+          },
         };
       }
     } catch {
-      // Invalid format, proceed to supabase check
+      // proceed
     }
   }
 
-  // Supabase Auth JWT verification
-  try {
-    const { data, error } = await supabaseAdmin.auth.getUser(token);
-    if (error || !data?.user) {
-      return { valid: false, error: error?.message || 'Invalid or expired session token.' };
-    }
-
-    const authUser = data.user;
-
-    // Hydrate public profile
-    const { data: dbUser } = await supabaseAdmin
-      .from('users')
-      .select('id, full_name, role, phone_number, email')
-      .eq('id', authUser.id)
-      .maybeSingle();
-
-    let storeId: string | undefined;
-    const role = dbUser?.role || authUser.user_metadata?.role || 'customer';
-
-    if (role === 'shop_owner') {
-      const { data: store } = await supabaseAdmin
-        .from('stores')
-        .select('id')
-        .eq('owner_id', authUser.id)
-        .maybeSingle();
-      if (store) storeId = store.id;
-    }
-
+  // 2. Check Demo Mock Tokens
+  if (token.startsWith('demo_token_')) {
+    const role = token.includes('shop') || token.includes('dukan') ? 'shop_owner' : 'customer';
     return {
       valid: true,
       user: {
-        id: authUser.id,
-        email: authUser.email,
-        full_name: dbUser?.full_name || authUser.user_metadata?.full_name || 'Dukan Bari User',
-        phone_number: dbUser?.phone_number || '',
+        id: `mock_user_${role}`,
+        email: `demo_${role}@dukanbari.com`,
+        full_name: role === 'shop_owner' ? 'Demo Dukandar' : 'Demo Customer',
         role: role,
-        store_id: storeId,
-        is_superadmin: role === 'superadmin'
-      }
+        store_id: role === 'shop_owner' ? 'store-demo-1' : undefined,
+      },
     };
-  } catch (err: any) {
-    return { valid: false, error: err?.message || 'Token verification error.' };
   }
+
+  // 3. Verify with Node.js Backend /api/auth/me
+  try {
+    const backendRes = await fetch(`${BACKEND_URL}/auth/me`, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+      cache: 'no-store',
+    });
+
+    if (backendRes.ok) {
+      const data = await backendRes.json();
+      if (data.success && data.user) {
+        const u = data.user;
+        const normalizedRole = u.role === 'dukandar' ? 'shop_owner' : u.role || 'customer';
+        return {
+          valid: true,
+          user: {
+            id: u.id,
+            email: u.email,
+            full_name: u.full_name,
+            phone_number: u.phone,
+            role: normalizedRole,
+            store_id: data.store?.id || undefined,
+            is_superadmin: normalizedRole === 'superadmin',
+          },
+        };
+      }
+    }
+  } catch (err: any) {
+    console.warn('[JWT] Backend verification ping warning:', err.message);
+  }
+
+  // 4. Fallback decode if JWT has 3 parts (header.payload.signature)
+  try {
+    const parts = token.split('.');
+    if (parts.length === 3) {
+      const payloadStr = Buffer.from(parts[1], 'base64').toString('utf8');
+      const payload = JSON.parse(payloadStr);
+      if (payload && payload.id) {
+        const normalizedRole = payload.role === 'dukandar' ? 'shop_owner' : payload.role || 'customer';
+        return {
+          valid: true,
+          user: {
+            id: payload.id,
+            email: payload.email,
+            full_name: payload.full_name || 'Dukan Bari User',
+            role: normalizedRole,
+            is_superadmin: normalizedRole === 'superadmin',
+          },
+        };
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  return { valid: false, error: 'Invalid or expired authentication token.' };
 }
 
 /**
  * Route guard helper for Next.js App Router API routes.
- * Usage:
- *   const auth = await requireAuth(req);
- *   if (!auth.authorized) return auth.response;
- *   // Proceed with auth.user
  */
 export async function requireAuth(
   req: Request,
@@ -138,7 +163,7 @@ export async function requireAuth(
       response: NextResponse.json(
         { success: false, error: 'Unauthorized: Missing Authorization header (Bearer token).' },
         { status: 401 }
-      )
+      ),
     };
   }
 
@@ -149,7 +174,7 @@ export async function requireAuth(
       response: NextResponse.json(
         { success: false, error: result.error || 'Unauthorized: Invalid or expired JWT token.' },
         { status: 401 }
-      )
+      ),
     };
   }
 
@@ -162,11 +187,10 @@ export async function requireAuth(
         response: NextResponse.json(
           { success: false, error: `Forbidden: Role '${userRole}' cannot perform this action.` },
           { status: 403 }
-        )
+        ),
       };
     }
   }
 
   return { authorized: true, user: result.user, token };
 }
-

@@ -29,6 +29,8 @@ import {
   Phone,
   Clock,
   Layers,
+  CreditCard,
+  Crown,
   X
 } from 'lucide-react';
 
@@ -64,6 +66,15 @@ export default function SuperadminPortal() {
   const [loadingStores, setLoadingStores] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedFilter, setSelectedFilter] = useState<'all' | 'pending' | 'verified' | 'rejected'>('all');
+
+  // Subscriptions & Razorpay Payment Logs state
+  const [subscriptions, setSubscriptions] = useState<any[]>([]);
+  const [loadingSubs, setLoadingSubs] = useState(true);
+  const [activatingUserId, setActivatingUserId] = useState<string | null>(null);
+  const [paymentLogs, setPaymentLogs] = useState<any[]>([]);
+  const [loadingLogs, setLoadingLogs] = useState(true);
+  const [razorpayMode, setRazorpayMode] = useState<string>('sandbox');
+  const [logFilter, setLogFilter] = useState<'all' | 'success' | 'created' | 'failed'>('all');
 
   // Broadcast
   const [broadcastMessage, setBroadcastMessage] = useState('');
@@ -125,8 +136,74 @@ export default function SuperadminPortal() {
       setAuthorized(true);
       setCheckingAuth(false);
       fetchStores();
+      fetchSubscriptions();
+      fetchPaymentLogs();
     }
   }, [authLoading, role, profile, router]);
+
+  // Read: Fetch Partner Subscriptions
+  const fetchSubscriptions = async () => {
+    setLoadingSubs(true);
+    try {
+      const res = await fetch('/api/admin/subscriptions', { cache: 'no-store', headers: getAuthHeaders() });
+      const data = await res.json();
+      if (data.success && Array.isArray(data.subscriptions)) {
+        setSubscriptions(data.subscriptions);
+        if (data.razorpay_mode) setRazorpayMode(data.razorpay_mode);
+      }
+    } catch (err) {
+      console.error('Failed to fetch subscriptions:', err);
+    } finally {
+      setLoadingSubs(false);
+    }
+  };
+
+  // Read: Fetch Razorpay & Subscription Payment Logs from Cloud SQL + Firestore
+  const fetchPaymentLogs = async () => {
+    setLoadingLogs(true);
+    try {
+      const res = await fetch('/api/admin/payment-logs', { cache: 'no-store', headers: getAuthHeaders() });
+      const data = await res.json();
+      if (data.success && Array.isArray(data.logs)) {
+        setPaymentLogs(data.logs);
+        if (data.razorpay_mode) setRazorpayMode(data.razorpay_mode);
+      }
+    } catch (err) {
+      console.error('Failed to fetch payment logs:', err);
+    } finally {
+      setLoadingLogs(false);
+    }
+  };
+
+  // Manual Admin Activation for Partner Paid Plan (Monthly ₹99 / Yearly ₹1,188)
+  const handleManualActivatePlan = async (sub: any, planOverride?: 'monthly' | 'yearly') => {
+    const uid = String(sub.user_id || sub.id);
+    const chosenPlan = planOverride || (sub.plan === 'yearly' ? 'yearly' : 'monthly');
+    setActivatingUserId(uid);
+    try {
+      const res = await fetch('/api/admin/subscriptions', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          userId: uid,
+          plan: chosenPlan,
+          transaction_ref: sub.transaction_ref,
+        }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        showToast('success', data.message || 'Partner plan manually activated!');
+        fetchSubscriptions();
+        fetchPaymentLogs();
+      } else {
+        showToast('error', data.error || 'Could not activate subscription');
+      }
+    } catch (err: any) {
+      showToast('error', err.message || 'Activation failed');
+    } finally {
+      setActivatingUserId(null);
+    }
+  };
 
   // Read: Fetch real stores from API
   const fetchStores = async () => {
@@ -659,6 +736,407 @@ export default function SuperadminPortal() {
                     </tr>
                   ))
                 )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        {/* Razorpay All Payment Statuses & DB Event Logs */}
+        <section className="rounded-2xl bg-slate-800/40 border border-slate-700/80 overflow-hidden">
+          <div className="p-6 border-b border-slate-700/60 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div>
+              <h2 className="text-xl font-bold text-white flex items-center gap-2">
+                <CreditCard className="w-5 h-5 text-blue-400" />
+                <span>Razorpay Payment Status &amp; DB Logs ({paymentLogs.length})</span>
+              </h2>
+              <p className="text-xs text-slate-400 mt-1">
+                Complete audit trail from Firebase Data Connect (<code>payment_logs</code>) &amp; Firestore — orders, checkouts, verified captures, activations &amp; failures.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {(['all', 'success', 'created', 'failed'] as const).map((tab) => (
+                <button
+                  key={tab}
+                  onClick={() => setLogFilter(tab)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold capitalize border transition-colors ${
+                    logFilter === tab
+                      ? 'bg-blue-600 text-white border-blue-500'
+                      : 'bg-slate-900/60 text-slate-300 border-slate-700 hover:bg-slate-800'
+                  }`}
+                >
+                  {tab === 'success' ? 'Captured / Active' : tab === 'created' ? 'Orders / Attempted' : tab}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs text-slate-300">
+              <thead className="bg-slate-900/60 text-[11px] uppercase font-semibold text-slate-400 border-b border-slate-700">
+                <tr>
+                  <th className="px-5 py-3.5">Partner &amp; Plan</th>
+                  <th className="px-5 py-3.5">Event &amp; Status</th>
+                  <th className="px-5 py-3.5">Gateway &amp; Method</th>
+                  <th className="px-5 py-3.5">Razorpay IDs</th>
+                  <th className="px-5 py-3.5">Details / Message</th>
+                  <th className="px-5 py-3.5">Timestamp</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800">
+                {loadingLogs ? (
+                  <tr>
+                    <td colSpan={6} className="text-center py-8 text-slate-500">
+                      Loading Razorpay logs from Firebase Cloud SQL...
+                    </td>
+                  </tr>
+                ) : (() => {
+                  const filteredLogs = paymentLogs.filter((l) => {
+                    const st = String(l.status || '').toLowerCase();
+                    if (logFilter === 'success') return ['captured', 'active', 'verified', 'done'].includes(st);
+                    if (logFilter === 'created') return ['created', 'attempted', 'authorized', 'paid_pending_admin', 'pending'].includes(st);
+                    if (logFilter === 'failed') return st === 'failed' || Boolean(l.error_code);
+                    return true;
+                  });
+                  if (filteredLogs.length === 0) {
+                    return (
+                      <tr>
+                        <td colSpan={6} className="text-center py-8 text-slate-500">
+                          No payment logs match this filter yet.
+                        </td>
+                      </tr>
+                    );
+                  }
+                  return filteredLogs.map((log) => {
+                    const st = String(log.status || '').toLowerCase();
+                    const isSuccess = ['captured', 'active', 'verified', 'done'].includes(st);
+                    const isFail = st === 'failed' || Boolean(log.error_code);
+                    return (
+                      <tr key={log.id} className="hover:bg-slate-800/30 transition-colors">
+                        <td className="px-5 py-3.5">
+                          <div className="font-bold text-white">{log.store_name || log.partner_name}</div>
+                          <div className="text-[11px] text-slate-400">
+                            {log.plan_name} • <span className="text-emerald-400 font-bold">₹{log.amount}</span>
+                          </div>
+                        </td>
+                        <td className="px-5 py-3.5">
+                          <div className="font-semibold text-slate-200 uppercase text-[11px]">
+                            {String(log.event_type || '').replace(/_/g, ' ')}
+                          </div>
+                          <span
+                            className={`inline-flex mt-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                              isSuccess
+                                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                                : isFail
+                                ? 'bg-red-500/20 text-red-300 border-red-500/40'
+                                : 'bg-blue-500/20 text-blue-300 border-blue-500/40'
+                            }`}
+                          >
+                            {String(log.status || '').toUpperCase()}
+                          </span>
+                        </td>
+                        <td className="px-5 py-3.5">
+                          <div className="font-semibold text-slate-200">{log.gateway}</div>
+                          <div className="text-[11px] text-slate-400">{log.payment_method || 'razorpay'}</div>
+                        </td>
+                        <td className="px-5 py-3.5 font-mono text-[11px] text-slate-300">
+                          {log.razorpay_order_id && <div>Ord: {log.razorpay_order_id}</div>}
+                          {log.razorpay_payment_id && <div className="text-emerald-300">Pay: {log.razorpay_payment_id}</div>}
+                          {log.receipt && <div className="text-slate-500">Rcpt: {log.receipt}</div>}
+                        </td>
+                        <td className="px-5 py-3.5 max-w-xs">
+                          <div className="text-slate-200">{log.message || '-'}</div>
+                          {log.error_description && (
+                            <div className="text-red-400 text-[11px] mt-0.5">
+                              {log.error_code ? `[${log.error_code}] ` : ''}{log.error_description}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-5 py-3.5 text-slate-400 whitespace-nowrap">
+                          {log.created_at ? new Date(log.created_at).toLocaleString('en-IN') : 'N/A'}
+                        </td>
+                      </tr>
+                    );
+                  });
+                })()}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        {/* Partner Subscriptions & Razorpay Plan Activation Desk */}
+        <section className="rounded-2xl bg-slate-800/40 border border-slate-700/80 overflow-hidden">
+          <div className="p-6 border-b border-slate-700/60 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h2 className="text-xl font-bold text-white flex flex-wrap items-center gap-2">
+                <Crown className="w-5 h-5 text-amber-400" />
+                <span>Partner Subscriptions &amp; Razorpay Status</span>
+                <span className={`px-2.5 py-0.5 text-xs rounded-full font-bold border ${
+                  razorpayMode === 'sandbox'
+                    ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
+                    : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
+                }`}>
+                  Razorpay: {razorpayMode === 'sandbox' ? 'Sandbox Mode' : `${razorpayMode.toUpperCase()} Keys Active`}
+                </span>
+              </h2>
+              <p className="text-xs text-slate-400 mt-1">
+                Verified Razorpay Monthly (₹99) / Annual (₹1,188) payments activate automatically; manual Admin override is also available below.
+              </p>
+            </div>
+            <button
+              onClick={() => { fetchSubscriptions(); fetchPaymentLogs(); }}
+              className="flex items-center gap-1.5 text-xs font-bold px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 self-start sm:self-auto"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loadingSubs || loadingLogs ? 'animate-spin' : ''}`} />
+              <span>Refresh Payments &amp; Logs</span>
+            </button>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm text-slate-300">
+              <thead className="bg-slate-900/60 text-xs uppercase font-semibold text-slate-400 border-b border-slate-700">
+                <tr>
+                  <th className="px-6 py-4">Partner &amp; Store</th>
+                  <th className="px-6 py-4">Plan &amp; Amount</th>
+                  <th className="px-6 py-4">Payment / Ref Status</th>
+                  <th className="px-6 py-4">Create / Expire Date</th>
+                  <th className="px-6 py-4 text-right">Manual Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800">
+                {loadingSubs ? (
+                  <tr>
+                    <td colSpan={5} className="text-center py-10 text-slate-500 text-xs">
+                      Loading partner subscriptions from Firebase DB...
+                    </td>
+                  </tr>
+                ) : subscriptions.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="text-center py-10 text-slate-500 text-xs">
+                      No partner subscription records found yet.
+                    </td>
+                  </tr>
+                ) : (
+                  subscriptions.map((sub) => {
+                    const isPaidWaiting = sub.payment_status === 'paid_pending_admin' || sub.status === 'pending_activation';
+                    const isDoneActive = sub.payment_status === 'done' && sub.status === 'active';
+                    const uid = String(sub.user_id || sub.id);
+                    return (
+                      <tr key={uid} className={`hover:bg-slate-800/30 transition-colors ${isPaidWaiting ? 'bg-amber-500/5' : ''}`}>
+                        <td className="px-6 py-4">
+                          <div className="font-bold text-white">{sub.store_name || 'Partner Store'}</div>
+                          <div className="text-xs text-slate-400">
+                            {sub.partner_name} • {sub.partner_email || sub.partner_phone || 'N/A'}
+                          </div>
+                        </td>
+                        <td className="px-6 py-4">
+                          <div className="flex items-center gap-1.5 font-bold text-white">
+                            <CreditCard className="w-3.5 h-3.5 text-purple-400" />
+                            <span>{sub.plan_name || sub.plan}</span>
+                          </div>
+                          <span className="text-xs font-extrabold text-emerald-400">
+                            ₹{sub.amount || 0} {sub.plan === 'yearly' ? '(Annual)' : sub.plan === 'monthly' ? '(Monthly)' : '(7-Day Trial)'}
+                          </span>
+                        </td>
+                        <td className="px-6 py-4">
+                          <span
+                            className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold border ${
+                              isPaidWaiting
+                                ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                                : isDoneActive
+                                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                                : sub.status === 'expired'
+                                ? 'bg-red-500/20 text-red-300 border-red-500/40'
+                                : 'bg-blue-500/20 text-blue-300 border-blue-500/40'
+                            }`}
+                          >
+                            {isPaidWaiting
+                              ? 'Payment Successful • Needs Activation'
+                              : isDoneActive
+                              ? 'Done • Active'
+                              : sub.status === 'expired'
+                              ? 'Expired'
+                              : `${sub.days_remaining ?? 7}d Trial`}
+                          </span>
+                          {(sub.razorpay_payment_id || sub.razorpay_order_id || sub.transaction_ref) && (
+                            <div className="text-[11px] font-mono text-slate-400 mt-1 space-y-0.5">
+                              {sub.payment_method && (
+                                <div className="text-blue-300 font-sans font-semibold">Method: {sub.payment_method}</div>
+                              )}
+                              {sub.razorpay_order_id && <div>Order: {sub.razorpay_order_id}</div>}
+                              {(sub.razorpay_payment_id || sub.transaction_ref) && (
+                                <div>Pay Ref: {sub.razorpay_payment_id || sub.transaction_ref}</div>
+                              )}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-6 py-4 text-xs text-slate-400">
+                          <div>Created: {sub.create_date ? new Date(sub.create_date).toLocaleDateString('en-IN') : 'N/A'}</div>
+                          <div>Expires: {sub.expire_date || sub.expires_at ? new Date(sub.expire_date || sub.expires_at).toLocaleDateString('en-IN') : 'N/A'}</div>
+                        </td>
+                        <td className="px-6 py-4 text-right">
+                          <div className="flex items-center justify-end gap-2">
+                            {sub.plan !== 'trial_7d' ? (
+                              <button
+                                onClick={() => handleManualActivatePlan(sub)}
+                                disabled={activatingUserId === uid || isDoneActive}
+                                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                                  isDoneActive
+                                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 cursor-default'
+                                    : 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm cursor-pointer'
+                                }`}
+                              >
+                                {activatingUserId === uid
+                                  ? 'Activating...'
+                                  : isDoneActive
+                                  ? '✓ Activated'
+                                  : `Activate ₹${sub.amount}`}
+                              </button>
+                            ) : (
+                              <>
+                                <button
+                                  onClick={() => handleManualActivatePlan(sub, 'monthly')}
+                                  disabled={activatingUserId === uid}
+                                  className="px-2.5 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold"
+                                >
+                                  +₹99 Mo
+                                </button>
+                                <button
+                                  onClick={() => handleManualActivatePlan(sub, 'yearly')}
+                                  disabled={activatingUserId === uid}
+                                  className="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold"
+                                >
+                                  +₹1,188 Yr
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        {/* Razorpay All Payment Statuses & DB Event Logs */}
+        <section className="rounded-2xl bg-slate-800/40 border border-slate-700/80 overflow-hidden">
+          <div className="p-6 border-b border-slate-700/60 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div>
+              <h2 className="text-xl font-bold text-white flex items-center gap-2">
+                <CreditCard className="w-5 h-5 text-blue-400" />
+                <span>Razorpay Payment Status &amp; DB Logs ({paymentLogs.length})</span>
+              </h2>
+              <p className="text-xs text-slate-400 mt-1">
+                Complete audit trail from Firebase Data Connect (<code>payment_logs</code>) &amp; Firestore — orders, checkouts, verified captures, activations &amp; failures.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {(['all', 'success', 'created', 'failed'] as const).map((tab) => (
+                <button
+                  key={tab}
+                  onClick={() => setLogFilter(tab)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold capitalize border transition-colors ${
+                    logFilter === tab
+                      ? 'bg-blue-600 text-white border-blue-500'
+                      : 'bg-slate-900/60 text-slate-300 border-slate-700 hover:bg-slate-800'
+                  }`}
+                >
+                  {tab === 'success' ? 'Captured / Active' : tab === 'created' ? 'Orders / Attempted' : tab}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs text-slate-300">
+              <thead className="bg-slate-900/60 text-[11px] uppercase font-semibold text-slate-400 border-b border-slate-700">
+                <tr>
+                  <th className="px-5 py-3.5">Partner &amp; Plan</th>
+                  <th className="px-5 py-3.5">Event &amp; Status</th>
+                  <th className="px-5 py-3.5">Gateway &amp; Method</th>
+                  <th className="px-5 py-3.5">Razorpay IDs</th>
+                  <th className="px-5 py-3.5">Details / Message</th>
+                  <th className="px-5 py-3.5">Timestamp</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800">
+                {loadingLogs ? (
+                  <tr>
+                    <td colSpan={6} className="text-center py-8 text-slate-500">
+                      Loading Razorpay logs from Firebase Cloud SQL...
+                    </td>
+                  </tr>
+                ) : (() => {
+                  const filteredLogs = paymentLogs.filter((l) => {
+                    const st = String(l.status || '').toLowerCase();
+                    if (logFilter === 'success') return ['captured', 'active', 'verified', 'done'].includes(st);
+                    if (logFilter === 'created') return ['created', 'attempted', 'authorized', 'paid_pending_admin', 'pending'].includes(st);
+                    if (logFilter === 'failed') return st === 'failed' || Boolean(l.error_code);
+                    return true;
+                  });
+                  if (filteredLogs.length === 0) {
+                    return (
+                      <tr>
+                        <td colSpan={6} className="text-center py-8 text-slate-500">
+                          No payment logs match this filter yet.
+                        </td>
+                      </tr>
+                    );
+                  }
+                  return filteredLogs.map((log) => {
+                    const st = String(log.status || '').toLowerCase();
+                    const isSuccess = ['captured', 'active', 'verified', 'done'].includes(st);
+                    const isFail = st === 'failed' || Boolean(log.error_code);
+                    return (
+                      <tr key={log.id} className="hover:bg-slate-800/30 transition-colors">
+                        <td className="px-5 py-3.5">
+                          <div className="font-bold text-white">{log.store_name || log.partner_name}</div>
+                          <div className="text-[11px] text-slate-400">
+                            {log.plan_name} • <span className="text-emerald-400 font-bold">₹{log.amount}</span>
+                          </div>
+                        </td>
+                        <td className="px-5 py-3.5">
+                          <div className="font-semibold text-slate-200 uppercase text-[11px]">
+                            {String(log.event_type || '').replace(/_/g, ' ')}
+                          </div>
+                          <span
+                            className={`inline-flex mt-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                              isSuccess
+                                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                                : isFail
+                                ? 'bg-red-500/20 text-red-300 border-red-500/40'
+                                : 'bg-blue-500/20 text-blue-300 border-blue-500/40'
+                            }`}
+                          >
+                            {String(log.status || '').toUpperCase()}
+                          </span>
+                        </td>
+                        <td className="px-5 py-3.5">
+                          <div className="font-semibold text-slate-200">{log.gateway}</div>
+                          <div className="text-[11px] text-slate-400">{log.payment_method || 'razorpay'}</div>
+                        </td>
+                        <td className="px-5 py-3.5 font-mono text-[11px] text-slate-300">
+                          {log.razorpay_order_id && <div>Ord: {log.razorpay_order_id}</div>}
+                          {log.razorpay_payment_id && <div className="text-emerald-300">Pay: {log.razorpay_payment_id}</div>}
+                          {log.receipt && <div className="text-slate-500">Rcpt: {log.receipt}</div>}
+                        </td>
+                        <td className="px-5 py-3.5 max-w-xs">
+                          <div className="text-slate-200">{log.message || '-'}</div>
+                          {log.error_description && (
+                            <div className="text-red-400 text-[11px] mt-0.5">
+                              {log.error_code ? `[${log.error_code}] ` : ''}{log.error_description}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-5 py-3.5 text-slate-400 whitespace-nowrap">
+                          {log.created_at ? new Date(log.created_at).toLocaleString('en-IN') : 'N/A'}
+                        </td>
+                      </tr>
+                    );
+                  });
+                })()}
               </tbody>
             </table>
           </div>

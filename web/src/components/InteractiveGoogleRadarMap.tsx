@@ -33,8 +33,10 @@ export interface RadarStore {
   rating: number;
   bannerImg: string;
   productImg: string;
-  lat: number;
-  lng: number;
+  lat?: number;
+  lng?: number;
+  latitude?: number;
+  longitude?: number;
 }
 
 interface InteractiveGoogleRadarMapProps {
@@ -224,16 +226,37 @@ export default function InteractiveGoogleRadarMap({
       }).addTo(circlesGroup);
     });
 
-    // 4.2 Center User GPS Marker
+    // 4.2 Center User GPS Marker (anchored at center dot, label hangs below)
     const userHtml = `
-      <div style="display:flex; flex-direction:column; align-items:center; transform:translate(-50%, -50%); pointer-events:auto;">
-        <div style="position:relative; display:flex; align-items:center; justify-content:center;">
-          <div style="position:absolute; width:32px; height:32px; border-radius:50%; background:rgba(37, 99, 235, 0.35); animation:ping 1.5s cubic-bezier(0, 0, 0.2, 1) infinite;"></div>
-          <div style="width:18px; height:18px; border-radius:50%; background:#2874f0; border:3px solid #ffffff; box-shadow:0 4px 12px rgba(0,0,0,0.4); display:flex; align-items:center; justify-content:center;">
-            <div style="width:6px; height:6px; border-radius:50%; background:#ffe500;"></div>
+      <div class="user-gps-marker-box" style="
+        width: 140px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        user-select: none;
+        pointer-events: auto;
+      ">
+        <!-- Glowing radar pulse circle -->
+        <div style="position: relative; width: 28px; height: 28px; display: flex; align-items: center; justify-content: center;">
+          <div style="position: absolute; width: 36px; height: 36px; border-radius: 50%; background: rgba(37, 99, 235, 0.4); animation: ping 1.5s cubic-bezier(0, 0, 0.2, 1) infinite; pointer-events: none;"></div>
+          <div style="width: 20px; height: 20px; border-radius: 50%; background: #2563eb; border: 3px solid #ffffff; box-shadow: 0 4px 10px rgba(0,0,0,0.5); display: flex; align-items: center; justify-content: center;">
+            <div style="width: 6px; height: 6px; border-radius: 50%; background: #ffe500;"></div>
           </div>
         </div>
-        <div style="background:rgba(15, 23, 42, 0.95); color:#ffffff; font-size:10px; font-weight:900; padding:2px 8px; border-radius:12px; margin-top:4px; border:1px solid #3b82f6; white-space:nowrap; box-shadow:0 2px 6px rgba(0,0,0,0.5);">
+        <!-- Live GPS Label below the circle -->
+        <div style="
+          background: rgba(15, 23, 42, 0.95);
+          color: #ffffff;
+          font-size: 10px;
+          font-weight: 900;
+          padding: 2px 8px;
+          border-radius: 12px;
+          margin-top: 4px;
+          border: 1.5px solid #3b82f6;
+          white-space: nowrap;
+          box-shadow: 0 2px 8px rgba(0,0,0,0.4);
+          pointer-events: none;
+        ">
           📍 You (Live GPS)
         </div>
       </div>
@@ -242,38 +265,122 @@ export default function InteractiveGoogleRadarMap({
     const userIcon = L.divIcon({
       className: 'custom-user-gps-marker',
       html: userHtml,
-      iconSize: [0, 0],
+      iconSize: [140, 52],
+      iconAnchor: [70, 14],
     });
 
     L.marker([userLocation.lat, userLocation.lng], { icon: userIcon, zIndexOffset: 1000 }).addTo(markersGroup);
 
-    // 4.3 Real Store Markers placed at their EXACT Latitude and Longitude
-    stores.forEach((store) => {
+    // 4.3 Real Store Markers placed at their EXACT Latitude and Longitude with Teardrop Pinpoint & Name Banner
+    stores.forEach((store, idx) => {
+      const rawLat = Number(store.lat !== undefined ? store.lat : store.latitude);
+      const rawLng = Number(store.lng !== undefined ? store.lng : store.longitude);
+
+      if (!Number.isFinite(rawLat) || !Number.isFinite(rawLng)) {
+        return;
+      }
+
+      // If multiple stores share exact coincident coordinates, slightly deconflict additional stores
+      const isCoincident = Math.abs(rawLat - userLocation.lat) < 0.0002 && Math.abs(rawLng - userLocation.lng) < 0.0002;
+      const storeLat = isCoincident && idx > 0 ? rawLat + 0.0006 * Math.cos(idx * 1.5) : rawLat;
+      const storeLng = isCoincident && idx > 0 ? rawLng + 0.0006 * Math.sin(idx * 1.5) : rawLng;
+
       const isSelected = selectedStore?.id === store.id;
-      const statusColor = store.isLiveOpen ? '#10b981' : '#f43f5e';
+      const isOpen = Boolean(store.isLiveOpen !== undefined ? store.isLiveOpen : (store as any).is_live_open);
+      const pinColor = isSelected ? '#2563eb' : (isOpen ? '#10b981' : '#ef4444');
+      const pinInner = isSelected ? '#ffe500' : (isOpen ? '#059669' : '#dc2626');
+      const distText = store.distanceKm !== undefined ? `${store.distanceKm}km` : '';
 
       const storeHtml = `
-        <div style="display:flex; flex-direction:column; align-items:center; transform:translate(-50%, -50%); cursor:pointer;">
-          <div style="position:relative; display:flex; align-items:center; justify-content:center;">
-            ${store.isLiveOpen ? `<div style="position:absolute; width:26px; height:26px; border-radius:50%; background:rgba(16, 185, 129, 0.4); animation:ping 1.8s cubic-bezier(0, 0, 0.2, 1) infinite;"></div>` : ''}
-            <div style="width:16px; height:16px; border-radius:50%; background:${statusColor}; border:2.5px solid #ffffff; box-shadow:0 2px 8px rgba(0,0,0,0.4); ${isSelected ? 'outline:3px solid #ffe500; transform:scale(1.25);' : ''}"></div>
+        <div class="store-pinpoint-marker-box" style="
+          width: 170px;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          cursor: pointer;
+          user-select: none;
+          filter: drop-shadow(0 4px 10px rgba(0,0,0,0.35));
+        ">
+          <!-- 1. Store Name & Status Banner -->
+          <div style="
+            background: ${isSelected ? '#1e3a8a' : '#0f172a'};
+            color: #ffffff;
+            font-size: 11px;
+            font-weight: 800;
+            padding: 3px 8px;
+            border-radius: 8px;
+            border: 2px solid ${isSelected ? '#ffe500' : (isOpen ? '#10b981' : '#f43f5e')};
+            display: flex;
+            align-items: center;
+            gap: 5px;
+            white-space: nowrap;
+            max-width: 170px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+            transform: ${isSelected ? 'scale(1.08)' : 'scale(1)'};
+            transition: all 0.2s ease;
+          ">
+            <span style="font-size: 12px; flex-shrink: 0;">🏪</span>
+            <span style="overflow: hidden; text-overflow: ellipsis; max-width: 90px; white-space: nowrap; font-weight: 800;">${store.name}</span>
+            <span style="
+              background: ${isOpen ? '#059669' : '#e11d48'};
+              color: #ffffff;
+              font-size: 8px;
+              font-weight: 900;
+              padding: 1px 4px;
+              border-radius: 4px;
+              text-transform: uppercase;
+              letter-spacing: 0.5px;
+              flex-shrink: 0;
+            ">${isOpen ? 'OPEN' : 'CLOSED'}</span>
+            ${distText ? `<span style="color: #ffe500; font-size: 8.5px; font-weight: 700; flex-shrink: 0;">(${distText})</span>` : ''}
           </div>
-          <div style="background:${isSelected ? '#2874f0' : 'rgba(15, 23, 42, 0.92)'}; color:#ffffff; font-size:10px; font-weight:800; padding:2px 6px; border-radius:4px; margin-top:3px; border:1px solid ${isSelected ? '#ffe500' : 'rgba(255,255,255,0.2)'}; white-space:nowrap; box-shadow:0 2px 6px rgba(0,0,0,0.3); max-width:140px; overflow:hidden; text-overflow:ellipsis;">
-            ${store.name} <span style="color:#ffe500;">(${store.distanceKm}km)</span>
+
+          <!-- 2. Teardrop Map Pin Needle pointing to the exact ground coordinates -->
+          <div style="position: relative; margin-top: -1px; display: flex; flex-direction: column; align-items: center;">
+            ${isOpen ? `
+              <div style="
+                position: absolute;
+                top: 2px;
+                width: 32px;
+                height: 32px;
+                border-radius: 50%;
+                background: rgba(16, 185, 129, 0.45);
+                animation: ping 1.8s cubic-bezier(0, 0, 0.2, 1) infinite;
+                pointer-events: none;
+              "></div>
+            ` : ''}
+
+            <svg width="32" height="40" viewBox="0 0 32 40" fill="none" xmlns="http://www.w3.org/2000/svg" style="display: block; filter: drop-shadow(0 2px 5px rgba(0,0,0,0.3));">
+              <!-- Teardrop Pin Body -->
+              <path d="M16 0C7.16344 0 0 7.16344 0 16C0 26 16 40 16 40C16 40 32 26 32 16C32 7.16344 24.8366 0 16 0Z" fill="${pinColor}" stroke="#ffffff" stroke-width="2.5"/>
+              <!-- Inner White Hub -->
+              <circle cx="16" cy="15" r="7.5" fill="#ffffff"/>
+              <!-- Inner Dot -->
+              <circle cx="16" cy="15" r="4.5" fill="${pinInner}"/>
+            </svg>
           </div>
         </div>
       `;
 
       const storeIcon = L.divIcon({
-        className: 'custom-store-radar-marker',
+        className: 'custom-store-pinpoint-marker',
         html: storeHtml,
-        iconSize: [0, 0],
+        iconSize: [170, 68],
+        iconAnchor: [85, 68],
       });
 
-      const marker = L.marker([store.lat, store.lng], { icon: storeIcon, zIndexOffset: isSelected ? 900 : 500 });
+      const marker = L.marker([storeLat, storeLng], {
+        icon: storeIcon,
+        zIndexOffset: isSelected ? 3000 : 2000
+      });
+
       marker.on('click', () => {
         onSelectStore(store);
+        if (mapInstanceRef.current) {
+          mapInstanceRef.current.panTo([storeLat, storeLng], { animate: true, duration: 0.5 });
+        }
       });
+
       marker.addTo(markersGroup);
     });
   }, [stores, userLocation, radiusKm, selectedStore]);
@@ -295,7 +402,9 @@ export default function InteractiveGoogleRadarMap({
 
   const getGoogleMapsNavUrl = (store: RadarStore) => {
     const origin = `${userLocation.lat},${userLocation.lng}`;
-    const destination = `${store.lat},${store.lng}`;
+    const storeLat = Number(store.lat !== undefined ? store.lat : store.latitude) || userLocation.lat;
+    const storeLng = Number(store.lng !== undefined ? store.lng : store.longitude) || userLocation.lng;
+    const destination = `${storeLat},${storeLng}`;
     return `https://www.google.com/maps/dir/?api=1&origin=${origin}&destination=${destination}&travelmode=walking`;
   };
 
@@ -527,6 +636,16 @@ export default function InteractiveGoogleRadarMap({
           </button>
         )}
       </div>
+
+      {/* 5. Custom CSS Reset for Leaflet Marker Backgrounds & Borders */}
+      <style>{`
+        .custom-user-gps-marker,
+        .custom-store-pinpoint-marker,
+        .custom-store-radar-marker {
+          background: transparent !important;
+          border: none !important;
+        }
+      `}</style>
     </div>
   );
 }

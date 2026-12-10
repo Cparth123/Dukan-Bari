@@ -6,6 +6,7 @@ export interface DbStore {
   business_offering_type: 'product_selling' | 'service_providing' | 'both';
   description?: string;
   address_line: string;
+  state?: string;
   city: string;
   pincode: string;
   latitude?: number;
@@ -13,6 +14,8 @@ export interface DbStore {
   is_live_open: boolean;
   standard_open_time?: string;
   standard_close_time?: string;
+  special_schedule_date?: string;
+  special_schedule_note?: string;
   verification_status?: string;
   banner_url?: string;
   logo_url?: string;
@@ -20,6 +23,7 @@ export interface DbStore {
   whatsapp_number?: string;
   rating?: number;
   total_reviews?: number;
+  review_count?: number;
   created_at?: string;
   updated_at?: string;
 }
@@ -93,8 +97,10 @@ export interface DbMessage {
   id: string;
   conversation_id: string;
   sender_id: string;
+  sender_role?: string;
   message_type: 'text' | 'image' | 'price_quote' | 'location';
   content: string;
+  text?: string;
   media_url?: string;
   metadata?: any;
   is_read: boolean;
@@ -140,7 +146,7 @@ export function getAuthHeaders(): Record<string, string> {
     'Content-Type': 'application/json',
   };
   if (typeof window !== 'undefined') {
-    const token = localStorage.getItem('dukan_auth_token') || localStorage.getItem('dukan_admin_token');
+    const token = localStorage.getItem('dukan_auth_token') || localStorage.getItem('token') || localStorage.getItem('dukan_admin_token');
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;
     }
@@ -179,8 +185,9 @@ export async function getStoreWithProducts(storeId?: string, ownerId?: string): 
 
 export async function syncStoreToSupabase(storeData: Partial<DbStore>): Promise<DbStore | null> {
   try {
+    const method = storeData.id ? 'PUT' : 'POST';
     const res = await fetch('/api/store', {
-      method: 'POST',
+      method,
       headers: getAuthHeaders(),
       body: JSON.stringify(storeData)
     });
@@ -414,3 +421,13 @@ export async function createOrGetConversation(storeId: string, customerId?: stri
     return null;
   }
 }
+
+// Aliases for modern naming
+export const syncStore = syncStoreToSupabase;
+export const addProduct = addProductToSupabase;
+export const updateProduct = updateProductInSupabase;
+export const deleteProduct = deleteProductFromSupabase;
+export const addOffer = addOfferToSupabase;
+export const updateOffer = updateOfferInSupabase;
+export const deleteOffer = deleteOfferFromSupabase;
+

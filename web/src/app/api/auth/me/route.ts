@@ -3,11 +3,6 @@ import { extractTokenFromRequest, verifyJwtToken } from '@/lib/jwt';
 
 export const dynamic = 'force-dynamic';
 
-/**
- * GET /api/auth/me
- * Server-side JWT token verification endpoint.
- * Validates 'Authorization: Bearer <jwt_token>' header and returns authenticated user profile.
- */
 export async function GET(req: NextRequest) {
   try {
     const token = extractTokenFromRequest(req);
@@ -29,10 +24,10 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      user
+      user,
     });
   } catch (err: any) {
-    console.error('JWT verification error:', err);
+    console.error('[API /api/auth/me] Error:', err.message);
     return NextResponse.json(
       { success: false, error: err.message || 'Token verification failed' },
       { status: 500 }

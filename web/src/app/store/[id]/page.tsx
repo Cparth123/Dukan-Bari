@@ -33,7 +33,6 @@ import {
   LogOut
 } from 'lucide-react';
 import { uploadImageToSupabase, SUPABASE_STORE_BUCKET } from '@/lib/storage';
-import { supabase } from '@/lib/supabase';
 import {
   getStoreWithProducts,
   syncStoreToSupabase,
@@ -48,7 +47,7 @@ import {
   DbProduct,
   getAuthHeaders
 } from '@/lib/storeService';
-import { getSocket, joinConversation, sendChatMessage } from '@/lib/socket';
+import { getSocket, joinConversation, sendChatMessage, emitStoreStatusToggle } from '@/lib/socket';
 
 
 export interface CatalogItem {
@@ -77,6 +76,8 @@ export interface StoreBusinessData {
   address: string;
   city: string;
   pincode: string;
+  latitude?: number;
+  longitude?: number;
   distanceKm: number;
   walkMinutes: number;
   rating: number;
@@ -152,6 +153,8 @@ export default function StoreDetailPage() {
     address: 'Fetching live location...',
     city: '',
     pincode: '',
+    latitude: 21.1702,
+    longitude: 72.8311,
     distanceKm: 0.5,
     walkMinutes: 4,
     rating: 4.8,
@@ -280,7 +283,9 @@ export default function StoreDetailPage() {
           distanceKm: 0.8,
           walkMinutes: 6,
           rating: Number(dbStore.rating) || 4.8,
-          reviewsCount: dbStore.total_reviews || 0,
+          reviewsCount: dbStore.total_reviews || dbStore.review_count || 0,
+          latitude: typeof dbStore.latitude === 'number' ? dbStore.latitude : (dbStore.latitude ? parseFloat(String(dbStore.latitude)) : 21.1702),
+          longitude: typeof dbStore.longitude === 'number' ? dbStore.longitude : (dbStore.longitude ? parseFloat(String(dbStore.longitude)) : 72.8311),
           isLiveOpen: dbStore.is_live_open ?? true,
           statusBadge: dbStore.is_live_open ? 'Live Open · Available Now' : 'Store Currently Closed',
           badgeBg: dbStore.is_live_open ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white',
@@ -318,6 +323,8 @@ export default function StoreDetailPage() {
                 walkMinutes: 4,
                 rating: 5.0,
                 reviewsCount: 1,
+                latitude: s.latitude ? parseFloat(s.latitude) : 21.1702,
+                longitude: s.longitude ? parseFloat(s.longitude) : 72.8311,
                 isLiveOpen: typeof s.isLiveOpen === 'boolean' ? s.isLiveOpen : true,
                 statusBadge: s.isLiveOpen ? 'Live Open · Available Now' : 'Store Currently Closed',
                 badgeBg: s.isLiveOpen ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white',
@@ -415,15 +422,45 @@ export default function StoreDetailPage() {
     async function initLiveSocket() {
       try {
         activeSocket = await getSocket();
+
+        // Join this store's real-time room
+        if (currentStore.id) {
+          activeSocket.emit('join_store', currentStore.id);
+        }
+
+        // 1. Live Store Open / Closed Status Changed Listener
+        activeSocket.on('store_status_changed', (data: any) => {
+          const changedStoreId = String(data.storeId || data.store_id || '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+          const currentId = String(currentStore.id || storeIdParam || '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+
+          if (changedStoreId && currentId && (changedStoreId === currentId || currentId.includes(changedStoreId) || changedStoreId.includes(currentId))) {
+            const nextStatus = Boolean(data.is_live_open !== undefined ? data.is_live_open : data.isLiveOpen);
+            setCurrentStore((prev) => ({
+              ...prev,
+              isLiveOpen: nextStatus,
+              statusBadge: nextStatus ? 'Live Open · Available Now' : 'Store Currently Closed',
+              badgeBg: nextStatus ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'
+            }));
+            playNotificationChime();
+            showToast(`📢 Store status updated: ${nextStatus ? '🟢 LIVE OPEN · Available Now' : '🔴 CLOSED'}`);
+          }
+        });
+
+        // 2. Chat Message Listener
         activeSocket.on('receive_message', (msg: any) => {
-          // If this message was sent by the current user, ignore (already rendered)
-          if (user?.id && msg.sender_id === user.id) return;
+          // If this message was sent by the customer/current user, ignore socket echo (already rendered)
+          const cleanSender = String(msg.sender_id || '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+          const cleanUser = String(user?.id || '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+          const isCustomerSender = msg.sender_role === 'customer' || (cleanUser && cleanSender === cleanUser);
+          if (isCustomerSender) {
+            return;
+          }
 
           playNotificationChime();
           const isQuote = msg.message_type === 'price_quote';
           const textContent = isQuote
-            ? `🏷️ Counter Price Quote: ₹${msg.metadata?.quoted_price || msg.content}`
-            : msg.content;
+            ? `🏷️ Counter Price Quote: ₹${msg.metadata?.quoted_price || msg.content || msg.text}`
+            : (msg.content || msg.text || '');
 
           setChatMessages((prev) => {
             if (msg.id && prev.some((m: any) => m.id === msg.id)) return prev;
@@ -453,9 +490,10 @@ export default function StoreDetailPage() {
     return () => {
       if (activeSocket) {
         activeSocket.off('receive_message');
+        activeSocket.off('store_status_changed');
       }
     };
-  }, [currentStore.name, user?.id]);
+  }, [currentStore.name, currentStore.id, storeIdParam, user?.id]);
 
   // -------------------------------------------------------------
   // 1-TAP LIVE OPEN / CLOSED TOGGLE (SYNC WITH SUPABASE TABLE)
@@ -474,6 +512,9 @@ export default function StoreDetailPage() {
     };
     setCurrentStore(updated);
     showToast(`Store status updated to: ${nextStatus ? '🟢 LIVE OPEN' : '🔴 CLOSED'}`);
+
+    // Broadcast live to all shoppers via Socket.io
+    emitStoreStatusToggle(currentStore.id, nextStatus).catch(() => {});
 
     // Sync to Supabase `stores` table
     await syncStoreToSupabase({
@@ -574,7 +615,6 @@ export default function StoreDetailPage() {
           owner_id: user?.id,
           banner_url: res.url,
         }).catch((e) => console.warn('Banner auto-sync note:', e));
-        supabase.from('stores').update({ banner_url: res.url }).eq('id', targetStoreId).then();
       }
     } else {
       alert(`Upload note: ${res.error || 'Failed to upload image'}`);
@@ -810,10 +850,14 @@ export default function StoreDetailPage() {
               msgs.map((m) => {
                 const isQuote = m.message_type === 'price_quote';
                 const text = isQuote
-                  ? `🏷️ Counter Price Quote: ₹${m.metadata?.quoted_price || m.content}`
-                  : m.content;
+                  ? `🏷️ Counter Price Quote: ₹${m.metadata?.quoted_price || m.content || m.text}`
+                  : (m.content || m.text || '');
+                const cleanSender = String(m.sender_id || '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+                const cleanCustomer = String(conv.customer_id || user.id || '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+                const isUser = m.sender_role === 'customer' || (cleanCustomer && cleanSender === cleanCustomer);
                 return {
-                  sender: m.sender_id === conv.customer_id ? 'user' : 'store',
+                  id: m.id,
+                  sender: isUser ? 'user' : 'store',
                   text,
                   time: m.created_at
                     ? new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
@@ -1084,7 +1128,13 @@ export default function StoreDetailPage() {
                   <h1 className="text-2xl sm:text-3xl font-black text-white drop-shadow-md">
                     {currentStore.name}
                   </h1>
-                  <div className="flex items-center gap-0.5 bg-emerald-600 text-white text-xs font-black px-2 py-0.5 rounded shadow">
+                  <button
+                    onClick={() => {
+                      document.getElementById('store-reviews-section')?.scrollIntoView({ behavior: 'smooth' });
+                    }}
+                    className="flex items-center gap-0.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black px-2 py-0.5 rounded shadow cursor-pointer transition-colors"
+                    title="Click to view customer reviews & rate store"
+                  >
                     {[1, 2, 3, 4, 5].map((s) => (
                       <svg key={s} xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" className={`w-3 h-3 ${s <= Math.round(currentStore.rating) ? 'fill-[#ffe500] text-[#ffe500]' : 'fill-white/30 text-white/30'}`} fill="currentColor">
                         <polygon points="12,2 15.09,8.26 22,9.27 17,14.14 18.18,21.02 12,17.77 5.82,21.02 7,14.14 2,9.27 8.91,8.26" />
@@ -1094,7 +1144,7 @@ export default function StoreDetailPage() {
                     {currentStore.reviewsCount > 0 && (
                       <span className="text-white/70 font-normal ml-0.5">({currentStore.reviewsCount})</span>
                     )}
-                  </div>
+                  </button>
                   {isStoreOwner && (
                     <button
                       onClick={handleOpenStoreEdit}
@@ -1117,16 +1167,14 @@ export default function StoreDetailPage() {
                 </p>
               </div>
 
-              {/* Direct Communication Buttons */}
+              {/* Direct Communication Buttons (No Call Store - Only Maps, Live Chat, Rate, WhatsApp) */}
               <div className="flex items-center gap-2 flex-wrap flex-shrink-0">
                 <a
-                  href={`https://www.google.com/maps/dir/?api=1&origin=28.5355,77.2090&destination=${encodeURIComponent(
-                    currentStore.name + ', ' + currentStore.address
-                  )}&travelmode=walking`}
+                  href={`https://www.google.com/maps/dir/?api=1&destination=${currentStore.latitude || 21.1702},${currentStore.longitude || 72.8311}`}
                   target="_blank"
                   rel="noreferrer"
                   className="px-3 py-2 rounded-sm bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs flex items-center gap-1.5 shadow-md transition-colors"
-                  title="Open Google Maps Walking Navigation"
+                  title="Open Direct Google Maps GPS Navigation"
                 >
                   <Navigation2 className="w-4 h-4 animate-pulse" />
                   <span>Google Maps</span>
@@ -1140,15 +1188,16 @@ export default function StoreDetailPage() {
                   <span>Live Chat</span>
                 </button>
 
-                {currentStore.phone && (
-                  <a
-                    href={`tel:${currentStore.phone}`}
-                    className="px-3 py-2 rounded-sm bg-white hover:bg-slate-100 text-slate-900 font-extrabold text-xs flex items-center gap-1.5 shadow-md transition-colors"
-                  >
-                    <Phone className="w-4 h-4 text-[#2874f0]" />
-                    <span>Call Store</span>
-                  </a>
-                )}
+                <button
+                  onClick={() => {
+                    document.getElementById('store-reviews-section')?.scrollIntoView({ behavior: 'smooth' });
+                  }}
+                  className="px-3 py-2 rounded-sm bg-amber-500 hover:bg-amber-600 text-white font-extrabold text-xs flex items-center gap-1.5 shadow-md transition-colors"
+                  title="Rate & Review Store"
+                >
+                  <Star className="w-4 h-4 fill-white" />
+                  <span>Rate Store</span>
+                </button>
 
                 {currentStore.whatsapp && (
                   <a
@@ -1543,13 +1592,16 @@ export default function StoreDetailPage() {
         </div>
 
         {/* 6. CUSTOMER REVIEWS & RATINGS */}
-        {currentStore.id && currentStore.id !== 'my-store' && (
-          <div className="bg-white rounded-xl shadow-xs hidden border border-slate-200 p-6 space-y-5">
+        {currentStore.id && (
+          <div id="store-reviews-section" className="bg-white rounded-xl shadow-sm border border-slate-200 p-6 space-y-5 scroll-mt-20">
             <div className="flex items-center justify-between">
               <div>
-                <h3 className="text-base font-black text-slate-900">Customer Reviews</h3>
+                <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
+                  <Star className="w-5 h-5 text-amber-500 fill-amber-500" />
+                  <span>Customer Reviews & Store Ratings</span>
+                </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  {reviews.length} review{reviews.length !== 1 ? 's' : ''} · Avg ⭐ {currentStore.rating}
+                  {reviews.length} verified review{reviews.length !== 1 ? 's' : ''} · Avg ⭐ {currentStore.rating} out of 5
                 </p>
               </div>
               {/* Average rating display */}
@@ -1562,7 +1614,7 @@ export default function StoreDetailPage() {
                     </svg>
                   ))}
                 </div>
-                <span className="text-[10px] text-slate-500 mt-0.5">{currentStore.reviewsCount} ratings</span>
+                <span className="text-[10px] text-slate-500 mt-0.5">{currentStore.reviewsCount || reviews.length} ratings</span>
               </div>
             </div>
 
@@ -1667,7 +1719,7 @@ export default function StoreDetailPage() {
                       <p className="text-xs text-slate-600 leading-relaxed ml-9">{r.comment}</p>
                     )}
                     <p className="text-[10px] text-slate-400 mt-1 ml-9">
-                      {r.updated_at ? new Date(r.updated_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : ''}
+                      {(r.created_at || r.updated_at) ? new Date(r.created_at || r.updated_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : 'Verified Shopper'}
                     </p>
                   </div>
                 ))}

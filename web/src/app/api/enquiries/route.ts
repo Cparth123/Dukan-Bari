@@ -1,84 +1,78 @@
 import { NextResponse } from 'next/server';
-import { supabaseAdmin, isValidUuid } from '@/lib/supabase';
+import { BACKEND_URL, extractAuthToken } from '@/lib/serverBackend';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
-    const storeId = searchParams.get('store_id');
+    const token = extractAuthToken(request);
+    const lat = searchParams.get('lat');
+    const lng = searchParams.get('lng');
+    const radius = searchParams.get('radius');
+    const category = searchParams.get('category');
+    const myOnly = searchParams.get('my');
 
-    // Fetch open enquiries
-    const { data: enquiries, error: enqErr } = await supabaseAdmin
-      .from('enquiries')
-      .select('*')
-      .order('created_at', { ascending: false });
-
-    if (enqErr) {
-      console.warn('[enquiries GET] Notice:', enqErr.message);
-      return NextResponse.json({ success: true, enquiries: [], responses: [] });
+    let url = `${BACKEND_URL}/enquiries/nearby`;
+    if (myOnly && token) {
+      url = `${BACKEND_URL}/enquiries/my`;
+    } else {
+      const q = new URLSearchParams();
+      if (lat) q.set('lat', lat);
+      if (lng) q.set('lng', lng);
+      if (radius) q.set('radius', radius);
+      if (category) q.set('category', category);
+      url = `${BACKEND_URL}/enquiries/nearby?${q.toString()}`;
     }
 
-    // Safely enrich with user details
-    const userIds = Array.from(new Set((enquiries || []).map((e: any) => e.customer_id || e.user_id).filter(isValidUuid)));
-    const { data: users } = userIds.length > 0
-      ? await supabaseAdmin.from('users').select('id, full_name, phone_number').in('id', userIds)
-      : { data: [] };
-    const userMap = new Map((users || []).map((u: any) => [u.id, u]));
+    const headers: Record<string, string> = {};
+    if (token) headers['Authorization'] = `Bearer ${token}`;
 
-    const enrichedEnquiries = (enquiries || []).map((e: any) => ({
-      ...e,
-      users: userMap.get(e.customer_id || e.user_id) || null
-    }));
+    const res = await fetch(url, { headers, cache: 'no-store' });
+    const data = await res.json().catch(() => ({}));
 
-    // Fetch responses for this store if storeId provided
-    let responses: any[] = [];
-    if (storeId && isValidUuid(storeId)) {
-      const { data: respData } = await supabaseAdmin
-        .from('enquiry_responses')
-        .select('*')
-        .eq('store_id', storeId);
-      responses = respData || [];
+    if (!res.ok) {
+      return NextResponse.json({ success: false, error: data.error || 'Failed to fetch enquiries' }, { status: res.status });
     }
 
-    return NextResponse.json({
-      success: true,
-      enquiries: enrichedEnquiries,
-      responses
-    });
+    return NextResponse.json({ success: true, enquiries: data.enquiries || [] });
   } catch (err: any) {
-    return NextResponse.json({ success: false, error: err.message }, { status: 500 });
+    console.error('[API /api/enquiries] Error:', err.message);
+    return NextResponse.json({ success: false, error: err.message, enquiries: [] }, { status: 500 });
   }
 }
 
 export async function POST(request: Request) {
   try {
     const body = await request.json();
-    const { enquiry_id, store_id, price_quote, note, is_available = true } = body;
+    const token = extractAuthToken(request);
 
-    if (!enquiry_id || !store_id) {
-      return NextResponse.json({ success: false, error: 'enquiry_id and store_id are required' }, { status: 400 });
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+
+    // If this is a bid submission (has enquiry_id or enquiryId)
+    if (body.enquiry_id || body.enquiryId) {
+      const eId = body.enquiry_id || body.enquiryId;
+      const res = await fetch(`${BACKEND_URL}/enquiries/${eId}/bid`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+        cache: 'no-store',
+      });
+      const data = await res.json().catch(() => ({}));
+      return NextResponse.json(data, { status: res.status });
     }
 
-    const payload = {
-      enquiry_id,
-      store_id,
-      price_quote: Number(price_quote) || 0,
-      note: note || 'Counter stock confirmed by merchant',
-      is_available
-    };
+    // Otherwise create enquiry
+    const res = await fetch(`${BACKEND_URL}/enquiries`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+      cache: 'no-store',
+    });
 
-    const { data: responseRecord, error } = await supabaseAdmin
-      .from('enquiry_responses')
-      .upsert(payload, { onConflict: 'enquiry_id,store_id' })
-      .select('*')
-      .single();
-
-    if (error) {
-      return NextResponse.json({ success: false, error: error.message }, { status: 400 });
-    }
-
-    return NextResponse.json({ success: true, response: responseRecord });
+    const data = await res.json().catch(() => ({}));
+    return NextResponse.json(data, { status: res.status });
   } catch (err: any) {
     return NextResponse.json({ success: false, error: err.message }, { status: 500 });
   }

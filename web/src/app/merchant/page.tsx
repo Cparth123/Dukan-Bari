@@ -5,7 +5,6 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { useAuth } from '@/context/AuthContext';
 import { useRouter } from 'next/navigation';
-import { supabase } from '@/lib/supabase';
 import {
   Store,
   Power,
@@ -42,7 +41,8 @@ import {
   Calendar,
   Globe,
   Navigation,
-  Lock
+  Lock,
+  Star
 } from 'lucide-react';
 import { uploadImageToSupabase, SUPABASE_STORE_BUCKET } from '@/lib/storage';
 import {
@@ -71,7 +71,7 @@ import {
   DbConversation,
   DbMessage
 } from '@/lib/storeService';
-import { getSocket, joinConversation, sendChatMessage } from '@/lib/socket';
+import { getSocket, joinConversation, sendChatMessage, emitStoreStatusToggle } from '@/lib/socket';
 
 interface ProductItem {
   id: string;
@@ -93,7 +93,7 @@ interface OfferItem {
   discountTag: string;
   validUntil: string;
   radiusKm: number;
-  bannerImage: string;
+  bannerImage?: string;
   isActive: boolean;
 }
 
@@ -134,8 +134,40 @@ export default function DukandarPortal() {
     return () => clearTimeout(safetyTimer);
   }, []);
 
-  // Active Tab: 'profile' | 'products' | 'offers' | 'shops' | 'conversations'
-  const [activeTab, setActiveTab] = useState<'profile' | 'products' | 'offers' | 'shops' | 'conversations'>('profile');
+  // Active Tab: 'profile' | 'products' | 'offers' | 'shops' | 'conversations' | 'reviews'
+  const [activeTab, setActiveTab] = useState<'profile' | 'products' | 'offers' | 'shops' | 'conversations' | 'reviews'>('profile');
+
+  // Customer Reviews & Store Rating State
+  const [storeReviews, setStoreReviews] = useState<any[]>([]);
+  const [storeAvgRating, setStoreAvgRating] = useState<number>(5.0);
+  const [storeTotalReviews, setStoreTotalReviews] = useState<number>(0);
+  const [reviewsLoading, setReviewsLoading] = useState<boolean>(false);
+  const [reviewFilterRating, setReviewFilterRating] = useState<number | 'all'>('all');
+
+  const loadMerchantReviews = async (storeId: string) => {
+    if (!storeId) return;
+    setReviewsLoading(true);
+    try {
+      const res = await fetch(`/api/reviews?store_id=${encodeURIComponent(storeId)}`, {
+        cache: 'no-store'
+      });
+      const data = await res.json();
+      if (data.success && Array.isArray(data.reviews)) {
+        setStoreReviews(data.reviews);
+        setStoreTotalReviews(data.total_reviews || data.reviews.length);
+        if (data.reviews.length > 0) {
+          const sum = data.reviews.reduce((acc: number, r: any) => acc + (Number(r.rating) || 5), 0);
+          setStoreAvgRating(parseFloat((sum / data.reviews.length).toFixed(1)));
+        } else if (data.average_rating) {
+          setStoreAvgRating(Number(data.average_rating));
+        }
+      }
+    } catch (err) {
+      console.warn('loadMerchantReviews error:', err);
+    } finally {
+      setReviewsLoading(false);
+    }
+  };
 
   // Real-time Conversation & Notifications State
   const [conversations, setConversations] = useState<DbConversation[]>([]);
@@ -281,18 +313,7 @@ export default function DukandarPortal() {
         const localToken = typeof window !== 'undefined' ? (localStorage.getItem('dukan_auth_token') || localStorage.getItem('dukan_admin_token')) : null;
         const storedUser = typeof window !== 'undefined' ? localStorage.getItem('dukan_auth_user') : null;
 
-        let hasSession = false;
-        if (supabase?.auth) {
-          try {
-            const { data: { session } } = await supabase.auth.getSession();
-            if (session && session.access_token) {
-              hasSession = true;
-            }
-          } catch {
-            // Supabase session check notice
-          }
-        }
-
+        const hasSession = !!(localToken || storedUser);
         const isAuthenticated = !!(user || hasSession || localToken || storedUser);
 
         if (!isAuthenticated) {
@@ -405,45 +426,21 @@ export default function DukandarPortal() {
         let dbStore: any = null;
         let dbProducts: any[] = [];
 
-        // 1. Direct Supabase query (ensures stores?select=*&owner_id=eq... executes immediately)
-        if (user?.id) {
-          try {
-            const { data: supaStore } = await supabase
-              .from('stores')
-              .select('*')
-              .eq('owner_id', user.id)
-              .maybeSingle();
-            if (supaStore) {
-              dbStore = supaStore;
-            }
-          } catch (supaErr) {
-            console.warn('Direct store query notice:', supaErr);
-          }
-        }
-
-        // 2. Fallback to API route getStoreWithProducts if needed
-        if (!dbStore) {
-          const apiRes = await getStoreWithProducts(
-            profile?.store_id || undefined,
-            user?.id
-          );
-          dbStore = apiRes.store;
-          dbProducts = apiRes.products || [];
-        } else {
-          try {
-            const { data: prods } = await supabase
-              .from('products')
-              .select('*')
-              .eq('store_id', dbStore.id)
-              .order('created_at', { ascending: false });
-            dbProducts = prods || [];
-          } catch { }
-        }
+        // Fetch merchant store and product catalog via Backend API
+        const apiRes = await getStoreWithProducts(
+          profile?.store_id || undefined,
+          user?.id
+        );
+        dbStore = apiRes.store;
+        dbProducts = apiRes.products || [];
 
         if (!isMounted) return;
 
         if (dbStore) {
           setCurrentStoreId(dbStore.id);
+          if (dbStore.rating) setStoreAvgRating(Number(dbStore.rating));
+          if (dbStore.total_reviews || dbStore.review_count) setStoreTotalReviews(dbStore.total_reviews || dbStore.review_count);
+          loadMerchantReviews(dbStore.id);
           setStoreName(dbStore.store_name || '');
           setCategory(dbStore.category || 'Grocery & Kirana');
           setBusinessOfferingType(dbStore.business_offering_type || 'service_providing');
@@ -460,6 +457,9 @@ export default function DukandarPortal() {
           if (dbStore.longitude) setLongitude(Number(dbStore.longitude));
           if (dbStore.standard_open_time) setOpenTime(formatTo12Hour(dbStore.standard_open_time));
           if (dbStore.standard_close_time) setCloseTime(formatTo12Hour(dbStore.standard_close_time));
+          if (dbStore.state) setSelectedState(dbStore.state);
+          if (dbStore.special_schedule_date) setSpecialScheduleDate(dbStore.special_schedule_date);
+          if (dbStore.special_schedule_note) setSpecialScheduleNote(dbStore.special_schedule_note);
           if (dbStore.phone_contact) setPhoneContact(dbStore.phone_contact);
           if (dbStore.whatsapp_number) setWhatsappNumber(dbStore.whatsapp_number);
           setIsLiveOpen(dbStore.is_live_open ?? true);
@@ -515,7 +515,7 @@ export default function DukandarPortal() {
                 discountTag: o.discount_tag || 'FLAT 20% OFF',
                 validUntil: o.valid_until ? new Date(o.valid_until).toLocaleDateString() : 'Valid Today',
                 radiusKm: Number(o.radius_km) || 3.0,
-                bannerImage: o.banner_image || '/barber-service.jpg',
+                bannerImage: o.banner_image || '',
                 isActive: o.is_active ?? true
               }))
             );
@@ -568,6 +568,16 @@ export default function DukandarPortal() {
 
         // Initialize Socket.io real-time listeners
         const socket = await getSocket();
+
+        // Listen for live store open/close status changes
+        socket.on('store_status_changed', (data: any) => {
+          const changedStoreId = String(data.storeId || data.store_id || '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+          const myStoreId = String(currentStoreId || dbStore?.id || '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+          if (changedStoreId && myStoreId && (changedStoreId === myStoreId || myStoreId.includes(changedStoreId) || changedStoreId.includes(myStoreId))) {
+            const nextStatus = Boolean(data.is_live_open !== undefined ? data.is_live_open : data.isLiveOpen);
+            setIsLiveOpen(nextStatus);
+          }
+        });
 
         socket.on('receive_message', (msg: any) => {
           // If message is from current logged in user, don't trigger notification or duplicate
@@ -632,6 +642,7 @@ export default function DukandarPortal() {
       banner_url: bannerUrl,
       logo_url: shopPhotoUrl,
       address_line: addressLine,
+      state: selectedState,
       city,
       pincode,
       latitude,
@@ -640,11 +651,14 @@ export default function DukandarPortal() {
       whatsapp_number: whatsappNumber,
       is_live_open: isLiveOpen,
       standard_open_time: openTime,
-      standard_close_time: closeTime
+      standard_close_time: closeTime,
+      special_schedule_date: specialScheduleDate,
+      special_schedule_note: specialScheduleNote
     });
 
     if (saved) {
       setCurrentStoreId(saved.id);
+      emitStoreStatusToggle(saved.id, isLiveOpen).catch(() => {});
       if (typeof window !== 'undefined') {
         localStorage.setItem(
           'dukan_bari_my_store',
@@ -792,12 +806,6 @@ export default function DukandarPortal() {
           setCurrentStoreId(saved.id);
         }
 
-        if (targetStoreId) {
-          await supabase.from('stores').update({ banner_url: res.url }).eq('id', targetStoreId);
-        } else if (user?.id) {
-          await supabase.from('stores').update({ banner_url: res.url }).eq('owner_id', user.id);
-        }
-
         if (typeof window !== 'undefined') {
           const raw = localStorage.getItem('dukan_bari_my_store');
           const prevObj = raw ? JSON.parse(raw) : {};
@@ -838,12 +846,6 @@ export default function DukandarPortal() {
         });
         if (saved?.id) {
           setCurrentStoreId(saved.id);
-        }
-
-        if (targetStoreId) {
-          await supabase.from('stores').update({ logo_url: res.url }).eq('id', targetStoreId);
-        } else if (user?.id) {
-          await supabase.from('stores').update({ logo_url: res.url }).eq('owner_id', user.id);
         }
 
         if (typeof window !== 'undefined') {
@@ -1024,14 +1026,14 @@ export default function DukandarPortal() {
     }
   };
 
-  // Offer CRUD (Sync to Supabase announcements_and_offers table)
+  // Offer CRUD (Sync to Firebase Data Connect Cloud SQL)
   const handleOpenAddOffer = () => {
     setEditingOfferId(null);
     setOfferFormTitle('');
     setOfferFormDiscountTag('FLAT 25% OFF');
     setOfferFormValidUntil('Valid for 7 Days');
     setOfferFormRadiusKm(3.5);
-    setOfferFormImage('/barber-service.jpg');
+    setOfferFormImage('');
     setOfferFormIsActive(true);
     setShowOfferModal(true);
   };
@@ -1042,7 +1044,7 @@ export default function DukandarPortal() {
     setOfferFormDiscountTag(offer.discountTag);
     setOfferFormValidUntil(offer.validUntil);
     setOfferFormRadiusKm(offer.radiusKm);
-    setOfferFormImage(offer.bannerImage);
+    setOfferFormImage(offer.bannerImage || '');
     setOfferFormIsActive(offer.isActive);
     setShowOfferModal(true);
   };
@@ -1051,12 +1053,11 @@ export default function DukandarPortal() {
     e.preventDefault();
     if (!offerFormTitle.trim()) return;
 
-    if (editingOfferId && editingOfferId.length > 20) {
+    if (editingOfferId) {
       const updated = await updateOfferInSupabase({
         id: editingOfferId,
         title: offerFormTitle.trim(),
         discount_tag: offerFormDiscountTag,
-        banner_image: offerFormImage,
         radius_km: Number(offerFormRadiusKm),
         is_active: offerFormIsActive
       });
@@ -1068,10 +1069,10 @@ export default function DukandarPortal() {
               ? {
                 ...o,
                 title: updated.title,
-                discountTag: updated.discount_tag,
-                bannerImage: updated.banner_image,
-                radiusKm: Number(updated.radius_km),
-                isActive: updated.is_active
+                discountTag: updated.discount_tag || offerFormDiscountTag,
+                validUntil: offerFormValidUntil,
+                radiusKm: Number(updated.radius_km) || offerFormRadiusKm,
+                isActive: updated.is_active ?? offerFormIsActive
               }
               : o
           )
@@ -1085,7 +1086,6 @@ export default function DukandarPortal() {
         title: offerFormTitle.trim(),
         description: 'Neighborhood Special Deal',
         discount_tag: offerFormDiscountTag,
-        banner_image: offerFormImage,
         radius_km: Number(offerFormRadiusKm),
         is_active: offerFormIsActive
       });
@@ -1094,11 +1094,10 @@ export default function DukandarPortal() {
         const newOffer: OfferItem = {
           id: inserted.id,
           title: inserted.title,
-          discountTag: inserted.discount_tag,
+          discountTag: inserted.discount_tag || offerFormDiscountTag,
           validUntil: offerFormValidUntil,
-          radiusKm: Number(inserted.radius_km),
-          bannerImage: inserted.banner_image,
-          isActive: inserted.is_active
+          radiusKm: Number(inserted.radius_km) || offerFormRadiusKm,
+          isActive: inserted.is_active ?? offerFormIsActive
         };
         setOffers((prev) => [newOffer, ...prev]);
         setLastUploadedBucketMsg('✓ New deal published successfully!');
@@ -1390,17 +1389,44 @@ export default function DukandarPortal() {
           </div>
 
           <div className="flex items-center gap-2 sm:gap-4">
-            {/* View Live Storefront Button (Links directly to dynamic Supabase store) */}
-            {/* <Link
-              href={currentStoreId ? `/store/${currentStoreId}` : '/store/my-store'}
-              target="_blank"
-              className="bg-white/15 hover:bg-white/25 text-white text-xs font-bold px-3 py-1.5 rounded-sm flex items-center gap-1.5 transition-colors border border-white/20"
-              title="Open public customer view of this store"
+            {/* Store Rating & Review Star Badge (Calculated Average of Stars) */}
+            <button
+              onClick={() => {
+                setActiveTab('reviews');
+                if (currentStoreId) loadMerchantReviews(currentStoreId);
+              }}
+              className="flex items-center gap-1.5 bg-emerald-600/90 hover:bg-emerald-600 px-2.5 sm:px-3 py-1.5 rounded-full border border-emerald-400/40 text-white cursor-pointer transition-all shadow-xs"
+              title="Click to view Customer Reviews & Star Ratings"
             >
-              <Eye className="w-3.5 h-3.5 text-[#ffe500]" />
-              <span className="hidden sm:inline">View Live Storefront</span>
-              <ExternalLink className="w-3 h-3 opacity-70" />
-            </Link> */}
+              <div className="flex items-center gap-0.5">
+                {[1, 2, 3, 4, 5].map((s) => (
+                  <Star
+                    key={s}
+                    className={`w-3.5 h-3.5 ${
+                      s <= Math.round(storeAvgRating)
+                        ? 'fill-[#ffe500] text-[#ffe500]'
+                        : 'fill-white/20 text-white/40'
+                    }`}
+                  />
+                ))}
+              </div>
+              <span className="text-xs font-black text-white">{storeAvgRating.toFixed(1)}</span>
+              <span className="text-[10px] text-[#ffe500] font-bold">({storeReviews.length})</span>
+            </button>
+
+            {/* View Live Public Storefront */}
+            {currentStoreId && (
+              <Link
+                href={`/store/${currentStoreId}`}
+                target="_blank"
+                className="hidden sm:flex bg-white/15 hover:bg-white/25 text-white text-xs font-bold px-3 py-1.5 rounded-sm items-center gap-1.5 transition-colors border border-white/20"
+                title="Open public customer view of this store"
+              >
+                <Eye className="w-3.5 h-3.5 text-[#ffe500]" />
+                <span>View Store</span>
+                <ExternalLink className="w-3 h-3 opacity-70" />
+              </Link>
+            )}
 
             {/* Authenticated Merchant Identity Badge */}
             <div className="hidden md:flex flex-col text-right leading-tight">
@@ -1412,12 +1438,16 @@ export default function DukandarPortal() {
               </span>
             </div>
 
-            {/* Live Open / Closed 1-Tap Toggle (Syncs to Supabase) */}
+            {/* Live Open / Closed 1-Tap Toggle (Syncs via Socket.io & Supabase) */}
             <button
               onClick={async () => {
                 const nextStatus = !isLiveOpen;
                 setIsLiveOpen(nextStatus);
                 if (currentStoreId) {
+                  // Instant real-time Socket.io broadcast to all shoppers
+                  emitStoreStatusToggle(currentStoreId, nextStatus).catch((e) =>
+                    console.warn('Socket status toggle notice:', e)
+                  );
                   await syncStoreToSupabase({
                     id: currentStoreId,
                     owner_id: user?.id,
@@ -1564,6 +1594,20 @@ export default function DukandarPortal() {
               <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-ping absolute top-2 right-2" />
             )}
           </button>
+
+          <button
+            onClick={() => {
+              setActiveTab('reviews');
+              if (currentStoreId) loadMerchantReviews(currentStoreId);
+            }}
+            className={`flex-1 min-w-[140px] py-2.5 px-4 rounded-lg text-xs font-black flex items-center justify-center gap-2 transition-all ${activeTab === 'reviews'
+              ? 'bg-[#2874f0] text-white shadow-xs'
+              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              }`}
+          >
+            <Star className={`w-4 h-4 ${activeTab === 'reviews' ? 'text-[#ffe500] fill-[#ffe500]' : 'text-amber-500 fill-amber-500'}`} />
+            <span>6. Customer Reviews ({storeReviews.length})</span>
+          </button>
         </div>
 
         {/* ========================================================= */}
@@ -1616,7 +1660,30 @@ export default function DukandarPortal() {
               <div className="p-6 sm:p-8 space-y-6">
                 <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-slate-100 pb-5">
                   <div>
-                    <h2 className="text-xl font-black text-slate-900">Store Profile & Digital Identity</h2>
+                    <div className="flex items-center gap-3 flex-wrap">
+                      <h2 className="text-xl font-black text-slate-900">Store Profile & Digital Identity</h2>
+                      <button
+                        onClick={() => {
+                          setActiveTab('reviews');
+                          if (currentStoreId) loadMerchantReviews(currentStoreId);
+                        }}
+                        className="flex items-center gap-1 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black px-2.5 py-1 rounded shadow cursor-pointer transition-colors"
+                        title="Click to view Customer Reviews & Star Ratings"
+                      >
+                        {[1, 2, 3, 4, 5].map((s) => (
+                          <Star
+                            key={s}
+                            className={`w-3.5 h-3.5 ${
+                              s <= Math.round(storeAvgRating)
+                                ? 'fill-[#ffe500] text-[#ffe500]'
+                                : 'fill-white/30 text-white/30'
+                            }`}
+                          />
+                        ))}
+                        <span className="ml-1">{storeAvgRating.toFixed(1)}</span>
+                        <span className="text-white/80 font-normal ml-0.5">({storeReviews.length})</span>
+                      </button>
+                    </div>
                     <p className="text-xs text-slate-500 mt-0.5">
                       All images are dynamically saved in your Supabase storage basket (<code className="font-mono text-[#2874f0]">Store</code>).
                     </p>
@@ -2262,23 +2329,23 @@ export default function DukandarPortal() {
                       className="border border-slate-200 rounded-xl p-4 bg-white hover:shadow-md transition-shadow flex flex-col justify-between"
                     >
                       <div>
-                        <div className="relative w-full h-32 rounded-lg bg-slate-900 overflow-hidden mb-3 flex items-center justify-center">
-                          {offer.bannerImage ? (
-                            <Image src={offer.bannerImage} alt={offer.title} fill unoptimized={offer.bannerImage.startsWith('http')} className="object-cover opacity-85" />
-                          ) : (
-                            <Percent className="w-10 h-10 text-slate-500" />
-                          )}
-                          <div className="absolute top-2 left-2 bg-[#ffe500] text-[#2874f0] text-xs font-black px-2 py-0.5 rounded shadow">
-                            {offer.discountTag}
-                          </div>
-                          <div className="absolute top-2 right-2">
-                            <span
-                              className={`text-[9px] font-black px-2 py-0.5 rounded-full ${offer.isActive ? 'bg-emerald-600 text-white' : 'bg-slate-700 text-slate-300'
-                                }`}
-                            >
-                              {offer.isActive ? 'Active' : 'Inactive'}
+                        {/* Flash Deal Header Badge */}
+                        <div className="flex items-center justify-between bg-gradient-to-r from-blue-50 to-indigo-50 border border-blue-100 rounded-lg p-3 mb-3">
+                          <div className="flex items-center gap-2">
+                            <div className="w-8 h-8 rounded-lg bg-[#2874f0] text-white flex items-center justify-center shadow-sm">
+                              <Percent className="w-4 h-4" />
+                            </div>
+                            <span className="bg-[#ffe500] text-[#2874f0] text-xs font-black px-2.5 py-1 rounded shadow-sm border border-yellow-300">
+                              {offer.discountTag}
                             </span>
                           </div>
+                          <span
+                            className={`text-[10px] font-black px-2.5 py-1 rounded-full ${
+                              offer.isActive ? 'bg-emerald-100 text-emerald-700 border border-emerald-300' : 'bg-slate-100 text-slate-500 border border-slate-200'
+                            }`}
+                          >
+                            {offer.isActive ? '● Live on Radar' : 'Inactive'}
+                          </span>
                         </div>
 
                         <h3 className="text-sm font-black text-slate-900 line-clamp-2">{offer.title}</h3>
@@ -2681,6 +2748,251 @@ export default function DukandarPortal() {
             </div>
           </div>
         )}
+
+        {/* ========================================================= */}
+        {/* TAB 6: CUSTOMER REVIEWS & STORE RATINGS */}
+        {/* ========================================================= */}
+        {activeTab === 'reviews' && (
+          <div className="space-y-6">
+            {/* Header banner */}
+            <div className="bg-white rounded-2xl p-6 shadow-xs border border-slate-200 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+              <div>
+                <div className="flex items-center gap-2">
+                  <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-500 flex items-center justify-center font-black">
+                    <Star className="w-6 h-6 fill-amber-500" />
+                  </div>
+                  <div>
+                    <h2 className="text-xl font-black text-slate-900">Customer Reviews & Store Ratings</h2>
+                    <p className="text-xs text-slate-500">
+                      Real shopper ratings & customer counter feedback committed to Firebase Data Connect.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => {
+                    if (currentStoreId) loadMerchantReviews(currentStoreId);
+                  }}
+                  disabled={reviewsLoading}
+                  className="bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold px-3.5 py-2 rounded-lg flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                  title="Refresh Reviews"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${reviewsLoading ? 'animate-spin text-[#2874f0]' : ''}`} />
+                  <span>Refresh</span>
+                </button>
+                {currentStoreId && (
+                  <Link
+                    href={`/store/${currentStoreId}`}
+                    target="_blank"
+                    className="bg-[#2874f0] hover:bg-[#1759c9] text-white text-xs font-black px-4 py-2 rounded-lg flex items-center gap-1.5 shadow-sm transition-colors"
+                  >
+                    <Eye className="w-3.5 h-3.5 text-[#ffe500]" />
+                    <span>View Public Store</span>
+                    <ExternalLink className="w-3 h-3 opacity-70" />
+                  </Link>
+                )}
+              </div>
+            </div>
+
+            {/* Rating Breakdown & Stats Card */}
+            <div className="bg-white rounded-2xl p-6 shadow-xs border border-slate-200">
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
+                {/* Left: Overall Score */}
+                <div className="md:col-span-4 flex flex-col items-center justify-center border-b md:border-b-0 md:border-r border-slate-100 pb-6 md:pb-0 md:pr-6 text-center">
+                  <span className="text-5xl font-black text-slate-900 tracking-tight">
+                    {storeAvgRating.toFixed(1)}
+                  </span>
+                  <div className="flex items-center gap-1 my-2">
+                    {[1, 2, 3, 4, 5].map((s) => (
+                      <Star
+                        key={s}
+                        className={`w-6 h-6 ${
+                          s <= Math.round(storeAvgRating)
+                            ? 'text-amber-400 fill-amber-400'
+                            : 'text-slate-200 fill-slate-200'
+                        }`}
+                      />
+                    ))}
+                  </div>
+                  <p className="text-xs font-black text-slate-700">
+                    Average Store Rating
+                  </p>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    Based on {storeReviews.length} verified customer {storeReviews.length === 1 ? 'review' : 'reviews'}
+                  </p>
+                </div>
+
+                {/* Right: Star Distribution Bars */}
+                <div className="md:col-span-8 space-y-2">
+                  {[5, 4, 3, 2, 1].map((star) => {
+                    const count = storeReviews.filter((r) => Math.round(Number(r.rating)) === star).length;
+                    const percent = storeReviews.length > 0 ? Math.round((count / storeReviews.length) * 100) : 0;
+                    return (
+                      <div key={star} className="flex items-center gap-3 text-xs">
+                        <span className="w-12 font-bold text-slate-600 flex items-center gap-1">
+                          <span>{star}</span>
+                          <Star className="w-3 h-3 text-amber-500 fill-amber-500" />
+                        </span>
+                        <div className="flex-1 h-3 bg-slate-100 rounded-full overflow-hidden">
+                          <div
+                            className="h-full bg-amber-400 rounded-full transition-all duration-500"
+                            style={{ width: `${percent}%` }}
+                          />
+                        </div>
+                        <span className="w-10 text-right text-slate-500 font-medium">
+                          {percent}%
+                        </span>
+                        <span className="w-12 text-right text-slate-400 text-[11px]">
+                          ({count})
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {/* Filter by Rating Pills */}
+            <div className="flex items-center gap-2 overflow-x-auto pb-1">
+              <button
+                onClick={() => setReviewFilterRating('all')}
+                className={`text-xs font-black px-3.5 py-1.5 rounded-lg border transition-all ${
+                  reviewFilterRating === 'all'
+                    ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                All Reviews ({storeReviews.length})
+              </button>
+              {[5, 4, 3, 2, 1].map((s) => {
+                const count = storeReviews.filter((r) => Math.round(Number(r.rating)) === s).length;
+                return (
+                  <button
+                    key={s}
+                    onClick={() => setReviewFilterRating(s)}
+                    className={`text-xs font-black px-3 py-1.5 rounded-lg border flex items-center gap-1 transition-all ${
+                      reviewFilterRating === s
+                        ? 'bg-amber-500 text-white border-amber-500 shadow-xs'
+                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    <span>{s}</span>
+                    <Star className={`w-3 h-3 ${reviewFilterRating === s ? 'fill-white text-white' : 'fill-amber-500 text-amber-500'}`} />
+                    <span className="opacity-80">({count})</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Reviews Feed */}
+            {reviewsLoading ? (
+              <div className="bg-white rounded-2xl p-12 text-center text-slate-400 border border-slate-200 shadow-xs">
+                <RefreshCw className="w-8 h-8 animate-spin mx-auto text-[#2874f0] mb-2" />
+                <p className="text-xs font-bold text-slate-600">Loading verified customer reviews...</p>
+              </div>
+            ) : storeReviews.length === 0 ? (
+              <div className="bg-white rounded-2xl p-12 text-center text-slate-400 border border-slate-200 shadow-xs space-y-2">
+                <div className="w-16 h-16 rounded-2xl bg-amber-50 text-amber-500 flex items-center justify-center mx-auto mb-2">
+                  <Star className="w-8 h-8" />
+                </div>
+                <h3 className="text-base font-black text-slate-800">No Customer Reviews Yet</h3>
+                <p className="text-xs text-slate-500 max-w-md mx-auto">
+                  When customers visit your storefront on Dukan Bari and rate your service or products, their reviews and comments will appear here live.
+                </p>
+                {currentStoreId && (
+                  <div className="pt-2">
+                    <Link
+                      href={`/store/${currentStoreId}`}
+                      target="_blank"
+                      className="inline-flex items-center gap-1.5 text-xs font-bold text-[#2874f0] hover:underline"
+                    >
+                      <span>Open Customer View & Submit Test Rating</span>
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </Link>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {(reviewFilterRating === 'all'
+                  ? storeReviews
+                  : storeReviews.filter((r) => Math.round(Number(r.rating)) === reviewFilterRating)
+                ).map((r: any) => {
+                  const initial = (r.user_name || 'C').charAt(0).toUpperCase();
+                  const ratingVal = Math.round(Number(r.rating)) || 5;
+                  const dateStr = (r.created_at || r.updated_at)
+                    ? new Date(r.created_at || r.updated_at).toLocaleDateString('en-IN', {
+                        day: 'numeric',
+                        month: 'short',
+                        year: 'numeric'
+                      })
+                    : 'Recently';
+
+                  return (
+                    <div
+                      key={r.id || r.user_id}
+                      className="bg-white rounded-xl p-5 border border-slate-200 shadow-xs hover:border-slate-300 transition-all space-y-3"
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-center gap-3">
+                          <div className="w-10 h-10 rounded-full bg-gradient-to-tr from-[#2874f0] to-blue-500 text-white font-black text-sm flex items-center justify-center shadow-xs flex-shrink-0">
+                            {initial}
+                          </div>
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <span className="text-sm font-black text-slate-900">
+                                {r.user_name || 'Verified Customer'}
+                              </span>
+                              <span className="bg-emerald-50 text-emerald-700 text-[10px] font-bold px-2 py-0.5 rounded border border-emerald-200 flex items-center gap-1">
+                                <CheckCircle className="w-3 h-3 text-emerald-600" />
+                                <span>Verified Shopper</span>
+                              </span>
+                            </div>
+                            <span className="text-[11px] text-slate-400">
+                              Reviewed on {dateStr}
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Stars Pill */}
+                        <div className="flex items-center gap-1 bg-amber-50 border border-amber-200/80 px-2.5 py-1 rounded-lg">
+                          <div className="flex items-center gap-0.5">
+                            {[1, 2, 3, 4, 5].map((s) => (
+                              <Star
+                                key={s}
+                                className={`w-3.5 h-3.5 ${
+                                  s <= ratingVal
+                                    ? 'fill-amber-400 text-amber-400'
+                                    : 'fill-slate-200 text-slate-200'
+                                }`}
+                              />
+                            ))}
+                          </div>
+                          <span className="text-xs font-black text-amber-900 ml-1">
+                            {r.rating}/5
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Comment text */}
+                      {r.comment ? (
+                        <p className="text-xs text-slate-700 leading-relaxed bg-slate-50/70 p-3.5 rounded-lg border border-slate-100">
+                          &ldquo;{r.comment}&rdquo;
+                        </p>
+                      ) : (
+                        <p className="text-xs text-slate-400 italic">
+                          (Customer provided star rating without comment)
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
       </main>
 
       {/* ========================================================= */}
@@ -2955,31 +3267,18 @@ export default function DukandarPortal() {
                 />
               </div>
 
-              {/* Offer Banner Image Upload to Supabase */}
-              <div>
-                <label className="block text-xs font-black text-slate-700 uppercase mb-1">
-                  Offer Banner Image (Supabase: <code className="text-[#2874f0] font-mono">Store</code> bucket)
-                </label>
-                <div className="flex items-center gap-3">
-                  <div className="w-20 h-14 rounded-lg bg-slate-100 relative overflow-hidden flex-shrink-0 border border-slate-200 flex items-center justify-center">
-                    {offerFormImage ? (
-                      <Image src={offerFormImage} alt="Offer Preview" fill unoptimized={offerFormImage.startsWith('http')} className="object-cover" />
-                    ) : (
-                      <Percent className="w-6 h-6 text-slate-400" />
-                    )}
-                  </div>
-                  <label className="cursor-pointer bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold px-4 py-2 rounded-lg border border-slate-300 flex items-center gap-2 transition-colors">
-                    <Upload className="w-3.5 h-3.5 text-[#2874f0]" />
-                    <span>{uploadingOfferImg ? 'Uploading...' : offerFormImage ? 'Change Banner' : 'Upload Banner'}</span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={handleOfferImageUpload}
-                      disabled={uploadingOfferImg}
-                      className="hidden"
-                    />
-                  </label>
+              {/* Active on Neighborhood Radar */}
+              <div className="flex items-center justify-between p-3.5 bg-blue-50/60 border border-blue-100 rounded-xl">
+                <div>
+                  <span className="block text-xs font-black text-slate-800">Broadcast Deal on Radar</span>
+                  <span className="text-[11px] text-slate-500 font-medium">Nearby customers will discover this flash offer immediately</span>
                 </div>
+                <input
+                  type="checkbox"
+                  checked={offerFormIsActive}
+                  onChange={(e) => setOfferFormIsActive(e.target.checked)}
+                  className="w-4 h-4 text-[#2874f0] rounded focus:ring-blue-500 cursor-pointer"
+                />
               </div>
 
               {/* Submit Buttons */}

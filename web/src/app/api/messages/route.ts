@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server';
-import { supabaseAdmin, isValidUuid } from '@/lib/supabase';
-import { extractTokenFromRequest, verifyJwtToken } from '@/lib/jwt';
+import { BACKEND_URL, extractAuthToken } from '@/lib/serverBackend';
 
 export const dynamic = 'force-dynamic';
 
@@ -8,122 +7,67 @@ export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
     const conversationId = searchParams.get('conversation_id');
+    const token = extractAuthToken(request);
 
-    if (!conversationId || !isValidUuid(conversationId)) {
-      return NextResponse.json({ success: true, messages: [] });
+    if (!conversationId) {
+      return NextResponse.json({ success: false, error: 'conversation_id is required' }, { status: 400 });
     }
 
-    const { data: messages, error } = await supabaseAdmin
-      .from('messages')
-      .select('*')
-      .eq('conversation_id', conversationId)
-      .order('created_at', { ascending: true });
+    const headers: Record<string, string> = {};
+    if (token) headers['Authorization'] = `Bearer ${token}`;
 
-    if (error) {
-      console.warn('[messages GET] Query notice:', error.message);
-      return NextResponse.json({ success: true, messages: [] });
+    const res = await fetch(`${BACKEND_URL}/conversations/${conversationId}/messages`, {
+      headers,
+      cache: 'no-store',
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return NextResponse.json({ success: false, error: data.error || 'Failed to fetch messages' }, { status: res.status });
     }
 
-    if (!messages || messages.length === 0) {
-      return NextResponse.json({ success: true, messages: [] });
-    }
+    const messages = (data.messages || []).map((m: any) => ({
+      ...m,
+      content: m.content || m.text || '',
+      text: m.text || m.content || '',
+    }));
 
-    // Safely enrich with user details
-    const senderIds = Array.from(new Set(messages.map((m: any) => m.sender_id).filter(isValidUuid)));
-    const { data: users } = senderIds.length > 0
-      ? await supabaseAdmin.from('users').select('id, full_name, role').in('id', senderIds)
-      : { data: [] };
-    const userMap = new Map((users || []).map((u: any) => [u.id, u]));
-
-    // Deduplicate any repeated messages (same sender, same content, within 4 seconds)
-    const uniqueMessages = messages
-      .filter((msg, idx, arr) => {
-        const firstIdx = arr.findIndex(
-          (m) =>
-            m.id === msg.id ||
-            (m.sender_id === msg.sender_id &&
-              m.content === msg.content &&
-              Math.abs(new Date(m.created_at).getTime() - new Date(msg.created_at).getTime()) < 4000)
-        );
-        return idx === firstIdx;
-      })
-      .map((m: any) => ({
-        ...m,
-        users: userMap.get(m.sender_id) || null
-      }));
-
-    return NextResponse.json({ success: true, messages: uniqueMessages });
+    return NextResponse.json({ success: true, messages });
   } catch (err: any) {
-    return NextResponse.json({ success: false, error: err.message }, { status: 500 });
+    console.error('[API /api/messages] Error:', err.message);
+    return NextResponse.json({ success: false, error: err.message, messages: [] }, { status: 500 });
   }
 }
 
 export async function POST(request: Request) {
   try {
     const body = await request.json();
-    let { conversation_id, sender_id, content, message_type = 'text', media_url, metadata = {} } = body;
+    const token = extractAuthToken(request);
+    const conversationId = body.conversation_id || body.conversationId;
 
-    // Derive sender_id from JWT token if not provided
-    const token = extractTokenFromRequest(request);
-    if (!sender_id && token) {
-      const auth = await verifyJwtToken(token);
-      if (auth.valid && auth.user) {
-        sender_id = auth.user.id;
-      }
+    if (!conversationId) {
+      return NextResponse.json({ success: false, error: 'conversation_id is required' }, { status: 400 });
     }
 
-    if (!conversation_id || (!content && !media_url)) {
-      return NextResponse.json({ success: false, error: 'conversation_id and content required' }, { status: 400 });
-    }
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (token) headers['Authorization'] = `Bearer ${token}`;
 
-    if (!sender_id) {
-      return NextResponse.json({ success: false, error: 'Authentication required. Sender must be logged in.' }, { status: 401 });
-    }
+    const payload = {
+      text: body.text || body.content || '',
+      content: body.content || body.text || '',
+      media_url: body.media_url,
+      media_type: body.media_type,
+    };
 
-    // Check if duplicate message was posted within 4 seconds
-    const targetContent = content || 'Attachment';
-    const { data: recentDup } = await supabaseAdmin
-      .from('messages')
-      .select('*, users(full_name, role)')
-      .eq('conversation_id', conversation_id)
-      .eq('sender_id', sender_id)
-      .eq('content', targetContent)
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .maybeSingle();
+    const res = await fetch(`${BACKEND_URL}/conversations/${conversationId}/messages`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+      cache: 'no-store',
+    });
 
-    if (recentDup && (Date.now() - new Date(recentDup.created_at).getTime() < 4000)) {
-      return NextResponse.json({ success: true, message: recentDup });
-    }
-
-    const { data: newMessage, error: msgErr } = await supabaseAdmin
-      .from('messages')
-      .insert({
-        conversation_id,
-        sender_id,
-        message_type,
-        content: targetContent,
-        media_url: media_url || null,
-        metadata: metadata || {},
-        is_read: false
-      })
-      .select('*, users(full_name, role)')
-      .single();
-
-    if (msgErr) {
-      return NextResponse.json({ success: false, error: msgErr.message }, { status: 400 });
-    }
-
-    // Update parent conversation last message
-    await supabaseAdmin
-      .from('conversations')
-      .update({
-        last_message: content || (message_type === 'image' ? '📷 Photo' : 'Price Quote'),
-        last_message_at: new Date().toISOString()
-      })
-      .eq('id', conversation_id);
-
-    return NextResponse.json({ success: true, message: newMessage });
+    const data = await res.json().catch(() => ({}));
+    return NextResponse.json(data, { status: res.status });
   } catch (err: any) {
     return NextResponse.json({ success: false, error: err.message }, { status: 500 });
   }

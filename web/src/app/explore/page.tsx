@@ -7,6 +7,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import { useRouter, useSearchParams } from 'next/navigation';
 import InteractiveGoogleRadarMap from '@/components/InteractiveGoogleRadarMap';
+import { getSocket } from '@/lib/socket';
 import {
   INDIAN_STATES,
   INDIAN_STATES_DATA,
@@ -48,7 +49,8 @@ import {
   EyeOff,
   RefreshCw,
   AlertCircle,
-  Lock
+  Lock,
+  ArrowRight
 } from 'lucide-react';
 
 interface ShowcaseProduct {
@@ -92,12 +94,21 @@ interface RealStore {
 }
 
 function ExploreContent() {
-  const { user, profile, loading: authLoading, signOut } = useAuth();
+  const { user, profile, role, loading: authLoading, signOut } = useAuth();
   const { showToast } = useToast();
   const router = useRouter();
   const searchParams = useSearchParams();
 
   const [authVerified, setAuthVerified] = useState(false);
+
+  const isShopkeeper =
+    role === 'shop_owner' ||
+    (role as unknown as string) === 'dukandar' ||
+    profile?.role === 'shop_owner' ||
+    (profile?.role as unknown as string) === 'dukandar' ||
+    (user as any)?.user_metadata?.role === 'shop_owner' ||
+    (user as any)?.user_metadata?.role === 'dukandar' ||
+    Boolean(profile?.store_id);
 
   // Guard: Without login don't show shop details and list page
   useEffect(() => {
@@ -197,7 +208,15 @@ function ExploreContent() {
 
         if (isMounted) {
           if (json.success && Array.isArray(json.stores)) {
-            setStores(json.stores);
+            setStores(
+              json.stores.map((s: any) => ({
+                ...s,
+                lat: Number(s.lat !== undefined ? s.lat : s.latitude) || 21.1702,
+                lng: Number(s.lng !== undefined ? s.lng : s.longitude) || 72.8311,
+                latitude: Number(s.latitude !== undefined ? s.latitude : s.lat) || 21.1702,
+                longitude: Number(s.longitude !== undefined ? s.longitude : s.lng) || 72.8311,
+              }))
+            );
           } else {
             setStores([]);
           }
@@ -215,6 +234,42 @@ function ExploreContent() {
       isMounted = false;
     };
   }, [selectedCategory, searchQuery, userLocation.lat, userLocation.lng]);
+
+  // Real-time Socket.io listener for Live Store Open/Closed status changes
+  useEffect(() => {
+    let socket: any = null;
+    async function initRadarSocket() {
+      try {
+        socket = await getSocket();
+        socket.emit('join_radar');
+        socket.on('store_status_changed', (data: any) => {
+          const changedStoreId = String(data.storeId || data.store_id || '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+          const nextStatus = Boolean(data.is_live_open !== undefined ? data.is_live_open : data.isLiveOpen);
+          setStores((prevStores) =>
+            prevStores.map((s) => {
+              const sid = String(s.id).replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+              if (sid === changedStoreId || sid.includes(changedStoreId) || changedStoreId.includes(sid)) {
+                return {
+                  ...s,
+                  isLiveOpen: nextStatus,
+                  statusBadge: nextStatus ? 'Live Open · Available Now' : 'Store Currently Closed'
+                };
+              }
+              return s;
+            })
+          );
+        });
+      } catch (err) {
+        console.warn('Radar socket listener note:', err);
+      }
+    }
+    initRadarSocket();
+    return () => {
+      if (socket) {
+        socket.off('store_status_changed');
+      }
+    };
+  }, []);
 
   // Handle Category Pill Click & update URL param
   const handleCategoryClick = (categoryName: string) => {
@@ -411,6 +466,17 @@ function ExploreContent() {
 
             {user || profile ? (
               <div className="flex items-center gap-2">
+                {isShopkeeper && (
+                  <Link
+                    href="/merchant"
+                    className="bg-[#ffe500] hover:bg-[#ebd200] text-[#1a5bc7] font-black text-xs px-3 py-1 rounded-sm shadow-sm transition-all flex items-center gap-1.5"
+                    title="Open Shopkeeper Dashboard"
+                  >
+                    <Store className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">🏪 My Store Dashboard</span>
+                    <span className="sm:hidden">My Store</span>
+                  </Link>
+                )}
                 <span className="hidden sm:inline-flex items-center gap-1.5 text-xs font-bold text-white bg-blue-700/70 px-2.5 py-1 rounded-sm border border-blue-400/40 truncate max-w-[120px]">
                   <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
                   <span>{profile?.full_name?.split(' ')[0] || user?.email?.split('@')[0] || 'User'}</span>
@@ -446,6 +512,25 @@ function ExploreContent() {
           </div>
         </div>
       </header>
+
+      {/* Shopkeeper Notice Banner */}
+      {isShopkeeper && (
+        <div className="bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 text-white px-4 py-2.5 shadow-sm text-xs font-bold flex flex-wrap items-center justify-between gap-3 border-b border-amber-600">
+          <div className="flex items-center gap-2">
+            <span className="text-base">🏪</span>
+            <span>
+              You are logged in with your Shopkeeper account (<strong>{profile?.full_name || 'Store Owner'}</strong>{profile?.store_id ? ` • Store ID: ${profile.store_id.slice(0, 8)}...` : ''}).
+            </span>
+          </div>
+          <Link
+            href="/merchant"
+            className="bg-white text-slate-900 hover:bg-slate-100 px-3.5 py-1 rounded font-extrabold shadow-sm transition-all flex items-center gap-1.5 text-xs"
+          >
+            <span>Open Shopkeeper Dashboard</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </Link>
+        </div>
+      )}
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-5 space-y-5">
         {/* 2. Top Filter Bar */}
@@ -633,6 +718,16 @@ function ExploreContent() {
                   <Eye className="w-4 h-4" />
                   <span>View All Nearby Stores ({stores.length} Available)</span>
                 </button>
+                {isShopkeeper && (
+                  <Link
+                    href="/merchant"
+                    className="bg-[#ffe500] hover:bg-[#ebd200] text-[#1a5bc7] text-xs font-black px-5 py-2.5 rounded-lg shadow-sm transition-all flex items-center gap-1.5"
+                  >
+                    <Store className="w-4 h-4" />
+                    <span>Open My Shopkeeper Dashboard</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </Link>
+                )}
               </div>
             </div>
           )}
