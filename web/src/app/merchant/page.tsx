@@ -568,6 +568,24 @@ export default function DukandarPortal() {
 
         // Initialize Socket.io real-time listeners
         const socket = await getSocket();
+        if (user?.id) socket.emit('join_user', user.id);
+
+        socket.on('admin_direct_message', (rec: any) => {
+          if (rec?.message) {
+            playNotificationChime();
+            setLiveAlertNotification({
+              id: rec.id || `${Date.now()}`,
+              title: `Admin: ${rec.subject || 'Personal Notice'}`,
+              message: rec.message,
+              conversationId: `admin_${rec.recipient_id || ''}`,
+            });
+          }
+        });
+
+        socket.on('account_deactivated', (ev: any) => {
+          alert(ev?.reason ? `Account deactivated by Admin: ${ev.reason}` : 'Your account was deactivated by Platform Admin.');
+          router.replace('/login');
+        });
 
         // Listen for live store open/close status changes
         socket.on('store_status_changed', (data: any) => {

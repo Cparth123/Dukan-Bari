@@ -5,15 +5,18 @@ import {
   ScrollView,
   TouchableOpacity,
   StyleSheet,
-  SafeAreaView,
   TextInput,
   Modal,
   Alert,
   Linking,
   Animated,
-  Dimensions,
+  Platform,
+  StatusBar,
+  KeyboardAvoidingView,
+  Image,
 } from 'react-native';
 import { useAuth } from '../context/AuthContext';
+import { useResponsive } from '../utils/responsive';
 import {
   Store,
   MapPin,
@@ -21,28 +24,34 @@ import {
   Radar,
   Phone,
   MessageCircle,
-  Clock,
   Sparkles,
   ShoppingBag,
-  Sliders,
-  CheckCircle2,
   X,
-  ChevronRight,
   Send,
   Zap,
+  Settings,
+  Bell,
+  Compass,
+  Tag,
+  ArrowUpRight,
 } from 'lucide-react-native';
-import { sendChatMessage } from '../lib/socket';
-import { supabase } from '../lib/supabase';
-
-const { width } = Dimensions.get('window');
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Notifications from 'expo-notifications';
+import { sendChatMessage, getSocket } from '../lib/socket';
+import { api } from '../lib/api';
+import InteractiveGoogleRadarMap from '../components/InteractiveGoogleRadarMap';
+import { THEME, RADIUS } from '../theme/designSystem';
 
 interface ShowcaseProduct {
   name: string;
   price: number;
   weight?: string;
+  imageUrl?: string;
+  image_url?: string;
 }
 
 interface CatalogItem {
+  id?: string;
   name: string;
   price: number;
   mrp?: number;
@@ -50,6 +59,8 @@ interface CatalogItem {
   type: 'product' | 'service';
   desc: string;
   stockStatus?: string;
+  imageUrl?: string;
+  image_url?: string;
 }
 
 export interface StoreItem {
@@ -66,137 +77,20 @@ export interface StoreItem {
   phone: string;
   rating: number;
   bannerColor: string;
+  banner_url?: string;
+  logo_url?: string;
+  lat?: number;
+  lng?: number;
+  latitude?: number;
+  longitude?: number;
   showcaseProducts: ShowcaseProduct[];
   catalog: CatalogItem[];
 }
 
-const INITIAL_STORES: StoreItem[] = [
-  {
-    id: 'store-1',
-    name: 'Gupta Kirana & General Store',
-    category: 'Grocery & Kirana',
-    badgeTitle: 'Verified Dukandar',
-    address: 'Shop 4, Main Market, Sector 5',
-    distance: 0.4,
-    walkMinutes: 4,
-    isOpen: true,
-    statusBadge: '🟢 LIVE OPEN (Counter Ready)',
-    activeDeal: 'FLAT 15% OFF on Dairy & Spices',
-    phone: '+919876543210',
-    rating: 4.8,
-    bannerColor: '#2874f0',
-    showcaseProducts: [
-      { name: 'Fortune Sunflower Oil 1L', price: 145, weight: '1 Litre' },
-      { name: 'Aashirvaad Atta 5kg', price: 230, weight: '5 kg' },
-      { name: 'Amul Butter 100g', price: 58, weight: '100g' },
-    ],
-    catalog: [
-      { name: 'Fortune Sunflower Oil 1L', price: 145, mrp: 170, unit: '1L', type: 'product', desc: 'Refined sunflower cooking oil', stockStatus: 'In Stock' },
-      { name: 'Aashirvaad Shudh Chakki Atta', price: 230, mrp: 260, unit: '5kg', type: 'product', desc: '100% whole wheat flour', stockStatus: 'In Stock' },
-      { name: 'Tata Salt Vaccum Evaporated', price: 28, mrp: 30, unit: '1kg', type: 'product', desc: 'Iodized household salt', stockStatus: 'In Stock' },
-      { name: 'Amul Butter 100g', price: 58, mrp: 60, unit: '100g', type: 'product', desc: 'Pasteurized salted butter', stockStatus: 'In Stock' },
-    ],
-  },
-  {
-    id: 'store-2',
-    name: 'Sharma Ji Panipuri & Chaat Lari',
-    category: 'Panipuri & Chaat Lari',
-    badgeTitle: 'Famous Local Lari',
-    address: 'Corner Stall, Opp Metro Pillar 42',
-    distance: 0.2,
-    walkMinutes: 2,
-    isOpen: true,
-    statusBadge: '🟢 SERVING FRESH (10 Pcs ₹30)',
-    activeDeal: 'Buy 2 Plate Sevpuri get Extra Sukha Puri',
-    phone: '+919811223344',
-    rating: 4.9,
-    bannerColor: '#fb641b',
-    showcaseProducts: [
-      { name: 'Pudina Hing Golgappa (6 pcs)', price: 30 },
-      { name: 'Special Dahi Batata Puri', price: 60 },
-      { name: 'Crispy Bhel Puri', price: 40 },
-    ],
-    catalog: [
-      { name: 'Special Hing Golgappa Plate', price: 30, unit: '6 pcs', type: 'product', desc: 'Mineral water, spicy pudina chutney & aloo chana filling', stockStatus: 'Live Counter' },
-      { name: 'Dahi Papdi Chaat', price: 70, unit: '1 Plate', type: 'product', desc: 'Sweet curd, pomegranate & sev topping', stockStatus: 'Live Counter' },
-      { name: 'Party Pack Golgappa (50 pcs)', price: 220, unit: 'Pack of 50', type: 'product', desc: 'Includes mint water & boondi for home parties', stockStatus: 'In Stock' },
-    ],
-  },
-  {
-    id: 'store-3',
-    name: 'Advocate Verma & Legal Associates',
-    category: 'Advocate & Legal Services',
-    badgeTitle: 'High Court Advocate',
-    address: 'Chamber 204, Lawyers Complex',
-    distance: 1.1,
-    walkMinutes: 12,
-    isOpen: true,
-    statusBadge: '🟢 CONSULTATION LIVE',
-    phone: '+919988776655',
-    rating: 4.9,
-    bannerColor: '#1e293b',
-    showcaseProducts: [
-      { name: 'Property Title Verification', price: 1500 },
-      { name: 'Affidavit & Stamp Notary', price: 300 },
-    ],
-    catalog: [
-      { name: 'Property Verification & Registry Check', price: 1500, unit: 'Per Property', type: 'service', desc: '30-year encumbrance search & legal clearance report', stockStatus: 'Available' },
-      { name: 'Instant Rent Agreement Drafting', price: 600, unit: 'Draft', type: 'service', desc: 'E-stamped notarized rental deed', stockStatus: 'Available' },
-      { name: 'Cyber Fraud & Consumer Complaint Filing', price: 2000, unit: 'Case', type: 'service', desc: 'Legal petition drafting & representation', stockStatus: 'Available' },
-    ],
-  },
-  {
-    id: 'store-4',
-    name: 'Royal Hair Cut & Men Saloon',
-    category: 'Hair Saloon & Grooming',
-    badgeTitle: 'AC Saloon',
-    address: 'Shop 12, Shopping Complex',
-    distance: 0.6,
-    walkMinutes: 6,
-    isOpen: true,
-    statusBadge: '🟢 NO QUEUE (2 Chairs Free)',
-    activeDeal: 'Haircut + Beard Styling Combo @ ₹180',
-    phone: '+919777665544',
-    rating: 4.7,
-    bannerColor: '#0284c7',
-    showcaseProducts: [
-      { name: 'Fade Cut & Styling', price: 100 },
-      { name: 'Beard Trim & Hot Towel', price: 80 },
-    ],
-    catalog: [
-      { name: 'Signature Haircut & Wash', price: 100, unit: 'Session', type: 'service', desc: 'Modern styling with hair wash', stockStatus: 'No Wait' },
-      { name: 'Beard Trimming & Shaping', price: 80, unit: 'Session', type: 'service', desc: 'Razor sharp line-up with herbal cream', stockStatus: 'No Wait' },
-      { name: 'Face D-Tan & Massage', price: 250, unit: '30 mins', type: 'service', desc: 'Instant glow tan removal pack', stockStatus: 'Available' },
-    ],
-  },
-  {
-    id: 'store-5',
-    name: 'Sanjeevani 24x7 Chemist & Medical',
-    category: 'Pharmacy & Medical',
-    badgeTitle: 'Licensed Chemist',
-    address: 'Near Civil Hospital Gate',
-    distance: 0.8,
-    walkMinutes: 8,
-    isOpen: true,
-    statusBadge: '🟢 24X7 OPEN (Delivery in 10m)',
-    activeDeal: 'FLAT 18% OFF on Generic Medicines',
-    phone: '+919666554433',
-    rating: 4.9,
-    bannerColor: '#16a34a',
-    showcaseProducts: [
-      { name: 'First Aid Emergency Kit', price: 250 },
-      { name: 'Omron BP Monitor', price: 1850 },
-    ],
-    catalog: [
-      { name: 'First Aid Emergency Travel Kit', price: 250, mrp: 300, unit: 'Box', type: 'product', desc: 'Bandages, antiseptic lotion, burn cream & cotton', stockStatus: 'In Stock' },
-      { name: 'Pulse Oximeter Digital', price: 499, mrp: 799, unit: 'Piece', type: 'product', desc: 'Instant SpO2 & pulse rate display', stockStatus: 'In Stock' },
-    ],
-  },
-];
-
 const CATEGORIES = [
   'All',
   'Grocery & Kirana',
+  'Dairy, Milk & Bakery',
   'Panipuri & Chaat Lari',
   'Hair Saloon & Grooming',
   'Advocate & Legal Services',
@@ -206,13 +100,21 @@ const CATEGORIES = [
   'Chai Kitli & Nasta Point',
 ];
 
-export default function HomeScreen({ navigation }: any) {
+export default function HomeScreen({ navigation, forcedView }: { navigation: any; forcedView?: 'list' | 'radar' | 'deals' }) {
   const { user, signOut } = useAuth();
-  const [stores, setStores] = useState<StoreItem[]>(INITIAL_STORES);
+  const [stores, setStores] = useState<StoreItem[]>([]);
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [maxDistance, setMaxDistance] = useState(5.0);
-  const [viewMode, setViewMode] = useState<'list' | 'radar'>('list');
+  const [viewMode, setViewMode] = useState<'list' | 'radar'>(forcedView === 'radar' ? 'radar' : 'list');
+
+  useEffect(() => {
+    if (forcedView === 'radar') {
+      setViewMode('radar');
+    } else if (forcedView === 'list' || forcedView === 'deals') {
+      setViewMode('list');
+    }
+  }, [forcedView]);
 
   // Radar Animation
   const radarAnim = useRef(new Animated.Value(0)).current;
@@ -231,6 +133,49 @@ export default function HomeScreen({ navigation }: any) {
     { sender: 'store', text: 'Namaste! Live counter pickup & 10-minute local delivery available. What do you need?', time: 'Just now' },
   ]);
 
+  // Live Customer Notification Banner State
+  const [incomingAlert, setIncomingAlert] = useState<{
+    title: string;
+    body: string;
+    storeId?: string;
+    storeName?: string;
+  } | null>(null);
+  const seenNotifIdsRef = useRef<Set<string>>(new Set());
+
+  const triggerCustomerAlert = async ({
+    title,
+    body,
+    type = 'general',
+    storeId,
+    storeName,
+  }: {
+    title: string;
+    body: string;
+    type?: 'chat' | 'deal' | 'general';
+    storeId?: string;
+    storeName?: string;
+  }) => {
+    try {
+      const rawPrefs = await AsyncStorage.getItem('dukan_customer_notif_prefs');
+      const prefs = rawPrefs ? JSON.parse(rawPrefs) : { pushEnabled: true, soundEnabled: true, dealsAlerts: true };
+      if (prefs.pushEnabled === false) return;
+      if (type === 'deal' && prefs.dealsAlerts === false) return;
+
+      setIncomingAlert({ title, body, storeId, storeName });
+      setTimeout(() => setIncomingAlert(null), 6500);
+
+      await Notifications.scheduleNotificationAsync({
+        content: {
+          title,
+          body,
+          sound: prefs.soundEnabled !== false ? 'default' : undefined,
+          data: { storeId, storeName },
+        },
+        trigger: null,
+      }).catch(() => {});
+    } catch {}
+  };
+
   useEffect(() => {
     Animated.loop(
       Animated.timing(radarAnim, {
@@ -240,82 +185,217 @@ export default function HomeScreen({ navigation }: any) {
       })
     ).start();
 
-    // Fetch live stores and products from Supabase
     async function loadStores() {
       try {
-        const { data: dbStores, error } = await supabase
-          .from('stores')
-          .select('*, products(*)')
-          .order('created_at', { ascending: false });
+        const [res, offersRes] = await Promise.all([
+          api.stores.list(),
+          api.offers.list().catch(() => ({ offers: [] })),
+        ]);
+        const dbStores = res.stores;
+        const dbOffers: any[] = offersRes?.offers || [];
 
         if (dbStores && dbStores.length > 0) {
           const mapped: StoreItem[] = dbStores.map((s: any, idx: number) => {
+            const storeOffer = dbOffers.find((o: any) => String(o.store_id) === String(s.id) && o.is_active !== false);
             const prods = (s.products || []).map((p: any) => ({
-              name: p.name,
-              price: Number(p.price) || 0,
-              mrp: p.discount_price ? Number(p.price) + Number(p.discount_price) : undefined,
-              unit: '1 Unit',
-              type: s.business_offering_type === 'service_providing' ? 'service' : 'product',
+              id: p.id,
+              name: p.name || p.title,
+              price: Number(p.offer_price || p.price) || 0,
+              mrp: p.price ? Number(p.price) : undefined,
+              unit: p.unit || '1 Unit',
+              type: 'product' as const,
               desc: p.description || '',
-              stockStatus: p.is_in_stock ? 'In Stock' : 'Out of Stock'
+              stockStatus: p.in_stock !== false ? 'In Stock' : 'Out of Stock',
+              imageUrl: p.image_url || p.imageUrl || undefined,
+              image_url: p.image_url || p.imageUrl || undefined,
             }));
 
             const showcase = prods.slice(0, 3).map((p: any) => ({
               name: p.name,
               price: p.price,
-              weight: p.unit
+              weight: p.unit,
+              imageUrl: p.imageUrl,
+              image_url: p.image_url,
             }));
 
             return {
               id: s.id,
-              name: s.store_name,
+              name: s.name || s.store_name,
               category: s.category || 'Grocery & Kirana',
               badgeTitle: s.category || 'Verified Dukandar',
-              address: `${s.address_line || ''}${s.city ? ', ' + s.city : ''}`,
-              distance: parseFloat((0.3 + (idx * 0.25)).toFixed(1)),
-              walkMinutes: Math.round(3 + (idx * 2)),
+              address: `${s.address || s.address_line || ''}${s.city ? ', ' + s.city : ''}`,
+              distance: s.distance_km || parseFloat((0.3 + idx * 0.25).toFixed(1)),
+              walkMinutes: Math.round(3 + idx * 2),
               isOpen: s.is_live_open ?? true,
-              statusBadge: s.is_live_open ? '🟢 LIVE OPEN (Counter Ready)' : '🔴 Store Closed',
-              activeDeal: 'Verified Local Store',
-              phone: s.phone_contact || '+919876543210',
-              rating: Number(s.rating) || 4.8,
-              bannerColor: idx % 3 === 0 ? '#2874f0' : idx % 3 === 1 ? '#fb641b' : '#1e293b',
-              showcaseProducts: showcase.length > 0 ? showcase : [
-                { name: 'Counter Order & Pickup', price: 0 }
-              ],
-              catalog: prods.length > 0 ? prods : [
-                { name: 'Counter Order & Pickup', price: 0, unit: 'Service', type: 'service' as const, desc: 'Direct counter service', stockStatus: 'Available' }
-              ]
+              statusBadge: s.is_live_open ? 'OPEN NOW' : 'CLOSED',
+              activeDeal: storeOffer ? `${storeOffer.discount_tag || 'DEAL'}: ${storeOffer.title}` : 'Verified Local Store',
+              phone: s.phone || s.phone_contact || '',
+              rating: Number(s.rating) || 5.0,
+              bannerColor: idx % 3 === 0 ? '#1A1918' : idx % 3 === 1 ? '#31424A' : '#6D2820',
+              banner_url: s.banner_url || s.bannerUrl || undefined,
+              logo_url: s.logo_url || s.logoUrl || undefined,
+              lat: Number(s.latitude) || 21.1702,
+              lng: Number(s.longitude) || 72.8311,
+              latitude: Number(s.latitude) || 21.1702,
+              longitude: Number(s.longitude) || 72.8311,
+              showcaseProducts: showcase.length > 0 ? showcase : [{ name: 'Counter Order & Pickup', price: 0 }],
+              catalog:
+                prods.length > 0
+                  ? prods
+                  : [{ name: 'Counter Order & Pickup', price: 0, unit: 'Service', type: 'service' as const, desc: 'Direct counter service', stockStatus: 'Available' }],
             };
           });
 
           setStores(mapped);
+        } else {
+          setStores([]);
         }
       } catch (e) {
-        console.warn('Failed to load live stores from Supabase:', e);
+        console.warn('Failed to load live stores from Backend API:', e);
       }
     }
 
     loadStores();
 
-    const channel = supabase
-      .channel('public:stores')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'stores' }, () => {
-        loadStores();
-      })
-      .subscribe();
+    let socketRef: any = null;
+    const handleLiveRefresh = () => {
+      loadStores();
+    };
+    const handleStoreDeleted = (ev: any) => {
+      const sid = String(ev?.storeId || ev?.store_id || '');
+      if (sid) {
+        setStores((prev) => prev.filter((s) => String(s.id) !== sid));
+      }
+      loadStores();
+    };
+    const handleFlashOffer = (offer: any) => {
+      loadStores();
+      if (offer?.title) {
+        const key = `offer_${offer.id || offer.title}`;
+        if (seenNotifIdsRef.current.has(key)) return;
+        seenNotifIdsRef.current.add(key);
+        triggerCustomerAlert({
+          title: `Flash Deal: ${offer.store_name || 'Nearby Store'}`,
+          body: `${offer.discount_tag || 'DEAL'} — ${offer.title}`,
+          type: 'deal',
+          storeId: offer.store_id,
+          storeName: offer.store_name,
+        });
+      }
+    };
+    const handleStoreStatus = (ev: any) => {
+      loadStores();
+      if (ev?.is_live_open === true || ev?.isLiveOpen === true) {
+        const sid = String(ev.storeId || ev.store_id || '');
+        const key = `status_${sid}_${Date.now().toString().slice(0, -4)}`;
+        if (!seenNotifIdsRef.current.has(key)) {
+          seenNotifIdsRef.current.add(key);
+          triggerCustomerAlert({
+            title: `${ev.store_name || 'Nearby Store'} is Now OPEN!`,
+            body: 'Counter ready for instant pickup & live chat orders.',
+            type: 'general',
+            storeId: sid,
+            storeName: ev.store_name,
+          });
+        }
+      }
+    };
+    const handleChatNotif = (payload: any) => {
+      const msg = payload?.message || payload;
+      if (!msg) return;
+      if (msg.sender_role && msg.sender_role !== 'dukandar') return;
+      const text = msg.text || msg.content;
+      if (!text) return;
+      const key = `msg_${msg.id || text}`;
+      if (seenNotifIdsRef.current.has(key)) return;
+      seenNotifIdsRef.current.add(key);
+      const sName = payload?.store_name || msg.store_name || 'Shopkeeper';
+      const sId = payload?.store_id || msg.store_id;
+      triggerCustomerAlert({
+        title: `Reply from ${sName}`,
+        body: text,
+        type: 'chat',
+        storeId: sId,
+        storeName: sName,
+      });
+    };
+    const handleEnquiryBid = (payload: any) => {
+      const bid = payload?.bid;
+      if (!bid) return;
+      triggerCustomerAlert({
+        title: 'New Counter Quote Received!',
+        body: bid.message ? `${bid.message}${bid.price ? ` (₹${bid.price})` : ''}` : `Price quote: ₹${bid.price || 0}`,
+        type: 'general',
+        storeId: bid.store_id,
+      });
+    };
+    const handleAdminDirectMessage = (rec: any) => {
+      if (!rec?.message) return;
+      triggerCustomerAlert({
+        title: `Admin: ${rec.subject || 'Personal Notice'}`,
+        body: rec.message,
+        type: 'general',
+      });
+      Alert.alert(rec.subject || 'Personal Message from LocalSetu Admin', rec.message);
+    };
+    const handleAccountDeactivated = (ev: any) => {
+      Alert.alert(
+        'Account Deactivated',
+        ev?.reason ? `Deactivated by Platform Admin: ${ev.reason}` : 'Your account has been deactivated by Platform Admin.'
+      );
+      signOut();
+    };
+
+    getSocket().then((s) => {
+      socketRef = s;
+      const joinRooms = () => {
+        s.emit('join_radar');
+        if (user?.id) s.emit('join_user', user.id);
+      };
+      joinRooms();
+      s.on('connect', joinRooms);
+      s.on('store_status_changed', handleStoreStatus);
+      s.on('store_updated', handleLiveRefresh);
+      s.on('store_deleted', handleStoreDeleted);
+      s.on('product_added', handleLiveRefresh);
+      s.on('product_updated', handleLiveRefresh);
+      s.on('product_deleted', handleLiveRefresh);
+      s.on('offer_created', handleLiveRefresh);
+      s.on('offer_updated', handleLiveRefresh);
+      s.on('offer_deleted', handleLiveRefresh);
+      s.on('new_flash_offer', handleFlashOffer);
+      s.on('new_review', handleLiveRefresh);
+      s.on('chat_notification', handleChatNotif);
+      s.on('new_message', handleChatNotif);
+      s.on('new_enquiry_bid', handleEnquiryBid);
+      s.on('admin_direct_message', handleAdminDirectMessage);
+      s.on('account_deactivated', handleAccountDeactivated);
+    });
 
     return () => {
-      supabase.removeChannel(channel);
+      if (socketRef) {
+        socketRef.off('connect');
+        socketRef.off('store_status_changed', handleStoreStatus);
+        socketRef.off('store_updated', handleLiveRefresh);
+        socketRef.off('store_deleted', handleStoreDeleted);
+        socketRef.off('product_added', handleLiveRefresh);
+        socketRef.off('product_updated', handleLiveRefresh);
+        socketRef.off('product_deleted', handleLiveRefresh);
+        socketRef.off('offer_created', handleLiveRefresh);
+        socketRef.off('offer_updated', handleLiveRefresh);
+        socketRef.off('offer_deleted', handleLiveRefresh);
+        socketRef.off('new_flash_offer', handleFlashOffer);
+        socketRef.off('new_review', handleLiveRefresh);
+        socketRef.off('chat_notification', handleChatNotif);
+        socketRef.off('new_message', handleChatNotif);
+        socketRef.off('new_enquiry_bid', handleEnquiryBid);
+        socketRef.off('admin_direct_message', handleAdminDirectMessage);
+        socketRef.off('account_deactivated', handleAccountDeactivated);
+      }
     };
-  }, []);
+  }, [user?.id]);
 
-  const spin = radarAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: ['0deg', '360deg'],
-  });
-
-  const filteredStores = stores.filter((s) => {
+  const baseFiltered = stores.filter((s) => {
     const matchesCategory = selectedCategory === 'All' || s.category === selectedCategory;
     const matchesDistance = s.distance <= maxDistance;
     const matchesSearch =
@@ -325,11 +405,24 @@ export default function HomeScreen({ navigation }: any) {
     return matchesCategory && matchesDistance && matchesSearch;
   });
 
-  const handleBroadcastEnquiry = () => {
+  const liveDealStores = baseFiltered.filter((s) => s.activeDeal && !s.activeDeal.startsWith('Verified Local Store'));
+  const filteredStores = forcedView === 'deals' && liveDealStores.length > 0 ? liveDealStores : baseFiltered;
+  const nearestOpenStore = filteredStores.find((s) => s.isOpen) || filteredStores[0] || null;
+
+  const handleBroadcastEnquiry = async () => {
     if (!enquiryText.trim()) return;
+    const cleanQuery = enquiryText.trim();
+    try {
+      await api.enquiries.create({
+        category: selectedCategory !== 'All' ? selectedCategory : 'General',
+        query: cleanQuery,
+        latitude: user?.latitude || 21.1702,
+        longitude: user?.longitude || 72.8311,
+      });
+    } catch {}
     Alert.alert(
-      '📡 Radar Broadcast Sent!',
-      `Your request "${enquiryText}" was beamed to 5 live Dukandars within ${maxDistance} km. You will receive quotes directly in your Chat tab.`
+      'Radar Broadcast Sent!',
+      `Your request "${cleanQuery}" was beamed to live Dukandars within ${maxDistance} km. You will receive notifications when shops quote!`
     );
     setEnquiryText('');
     setEnquiryModalVisible(false);
@@ -338,345 +431,495 @@ export default function HomeScreen({ navigation }: any) {
   const handleSendMessage = () => {
     if (!chatInput.trim() || !chatStore) return;
     const userMsg = chatInput.trim();
-    setChatMessages((prev) => [
-      ...prev,
-      { sender: 'user', text: userMsg, time: 'Now' },
-    ]);
+    setChatMessages((prev) => [...prev, { sender: 'user', text: userMsg, time: 'Now' }]);
     setChatInput('');
 
-    // Emit via Socket.io
     sendChatMessage({
       conversationId: `conv-${chatStore.id}`,
       content: userMsg,
-      messageType: 'text',
+      mediaType: 'none',
     });
 
-    // Auto dukandar response simulation
     setTimeout(() => {
       setChatMessages((prev) => [
         ...prev,
         {
           sender: 'store',
-          text: `Haanji bilkul available hai! Ready pack karke rakh rahe hain. Aap counter se le lijiye ya delivery kar dein?`,
+          text: 'Haanji bilkul available hai! Ready pack karke rakh rahe hain. Aap counter se le lijiye ya delivery kar dein?',
           time: 'Just now',
         },
       ]);
     }, 1200);
   };
 
+  const { height: windowHeight, topInset, bottomInset, isSmallPhone, isTablet, horizontalPad, modalMaxWidth, scaleFont } = useResponsive();
+  const listMaxWidth = isTablet ? 920 : undefined;
+
   return (
-    <SafeAreaView style={styles.container}>
-      {/* 1. Flipkart-style Header */}
-      <View style={styles.header}>
-        <View style={styles.topRow}>
-          <View style={styles.brandContainer}>
-            <View style={styles.logoBadge}>
-              <Store color="#2874f0" size={18} />
-            </View>
-            <View>
-              <View style={styles.brandTitleRow}>
-                <Text style={styles.brandTitle}>Dukan Bari</Text>
-                <View style={styles.plusPill}>
-                  <Text style={styles.plusText}>Plus</Text>
+    <View style={[styles.container, { minHeight: windowHeight }]}>
+      <StatusBar barStyle="dark-content" backgroundColor={THEME.bg} translucent={Platform.OS === 'android'} />
+
+      {/* 1. Editorial Warm Header */}
+      <View style={[styles.header, { paddingTop: topInset + 10, paddingHorizontal: horizontalPad }]}>
+        <View style={{ width: '100%', maxWidth: listMaxWidth, alignSelf: 'center' }}>
+          <View style={styles.topRow}>
+            <View style={styles.brandContainer}>
+              <View style={styles.logoBadge}>
+                <Store color={THEME.ink} size={17} />
+              </View>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <View style={styles.brandTitleRow}>
+                  <Text style={[styles.brandTitle, { fontSize: scaleFont(21) }]} numberOfLines={1}>
+                    {forcedView === 'deals' ? 'Flash Deals' : 'LocalSetu'}
+                  </Text>
+                  <View style={styles.amberBadge}>
+                    <Text style={styles.amberBadgeText}>
+                      {viewMode === 'radar' ? 'RADAR LIVE' : '10 MIN'}
+                    </Text>
+                  </View>
+                </View>
+                <View style={styles.locationInline}>
+                  <MapPin size={12} color={THEME.crimson} />
+                  <Text style={styles.locationInlineText} numberOfLines={1}>
+                    {user?.address || 'Surat Market Area'} • {maxDistance} km
+                  </Text>
                 </View>
               </View>
-              <Text style={styles.brandSub}>Local Dukans • 10 Min Pickup</Text>
+            </View>
+
+            <View style={styles.userActions}>
+              <TouchableOpacity
+                style={styles.iconCircleBtn}
+                onPress={() => setViewMode(viewMode === 'list' ? 'radar' : 'list')}
+                accessibilityLabel="Toggle Radar Map"
+              >
+                <Radar size={18} color={viewMode === 'radar' ? THEME.crimson : THEME.ink} />
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.iconCircleBtn}
+                onPress={() => navigation.navigate('Settings')}
+                accessibilityLabel="Customer Settings"
+              >
+                <Settings size={18} color={THEME.ink} />
+              </TouchableOpacity>
             </View>
           </View>
 
-          <View style={styles.userActions}>
-            <TouchableOpacity
-              style={styles.radarToggleBtn}
-              onPress={() => setViewMode(viewMode === 'list' ? 'radar' : 'list')}
-            >
-              <Radar size={16} color="#ffe500" />
-              <Text style={styles.radarToggleText}>
-                {viewMode === 'list' ? 'Radar Map' : 'List View'}
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity style={styles.signOutBtn} onPress={signOut}>
-              <Text style={styles.signOutText}>Exit</Text>
-            </TouchableOpacity>
+          {/* Search Pill Bar */}
+          <View style={styles.searchBar}>
+            <Search size={17} color={THEME.muted} />
+            <TextInput
+              placeholder="Search grocery, bakery, pharmacy, chaat..."
+              placeholderTextColor={THEME.mutedLight}
+              style={styles.searchInput}
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+            />
+            {searchQuery.length > 0 && (
+              <TouchableOpacity onPress={() => setSearchQuery('')}>
+                <X size={16} color={THEME.muted} />
+              </TouchableOpacity>
+            )}
           </View>
-        </View>
-
-        {/* Location GPS Pill */}
-        <View style={styles.locationPill}>
-          <MapPin size={14} color="#ffe500" />
-          <Text style={styles.locationText} numberOfLines={1}>
-            Live GPS: Sector 5, Market Area (Radar Range: {maxDistance} km)
-          </Text>
-        </View>
-
-        {/* Search Bar */}
-        <View style={styles.searchBar}>
-          <Search size={18} color="#64748b" />
-          <TextInput
-            placeholder="Search Golgappe, Atta, Notary, Haircut, Chemist..."
-            placeholderTextColor="#94a3b8"
-            style={styles.searchInput}
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-          />
-          {searchQuery.length > 0 && (
-            <TouchableOpacity onPress={() => setSearchQuery('')}>
-              <X size={16} color="#94a3b8" />
-            </TouchableOpacity>
-          )}
         </View>
       </View>
 
-      {/* 2. Quick Action Bar */}
-      <View style={styles.quickBar}>
+      {/* Floating Notification Banner */}
+      {incomingAlert && (
         <TouchableOpacity
-          style={styles.reverseEnquiryCard}
-          onPress={() => setEnquiryModalVisible(true)}
+          style={[styles.incomingAlertBanner, { maxWidth: listMaxWidth, width: '92%', alignSelf: 'center' }]}
+          activeOpacity={0.9}
+          onPress={() => {
+            const sid = incomingAlert.storeId;
+            const sname = incomingAlert.storeName;
+            setIncomingAlert(null);
+            if (sid) {
+              navigation.navigate('Chat', { storeId: sid, storeName: sname || 'Local Store' });
+            }
+          }}
         >
-          <View style={styles.enquiryIconBg}>
-            <Zap size={18} color="#ffffff" />
+          <View style={styles.incomingAlertIcon}>
+            <Bell size={16} color={THEME.ink} />
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={styles.enquiryTitle}>📡 1-Tap Reverse Enquiry</Text>
-            <Text style={styles.enquiryDesc}>
-              Can't find an item? Broadcast to all nearby shops for instant price quote
-            </Text>
+            <Text style={styles.incomingAlertTitle} numberOfLines={1}>{incomingAlert.title}</Text>
+            <Text style={styles.incomingAlertBody} numberOfLines={2}>{incomingAlert.body}</Text>
           </View>
-          <ChevronRight size={18} color="#2874f0" />
+          <TouchableOpacity onPress={() => setIncomingAlert(null)} style={{ padding: 4 }}>
+            <X size={16} color={THEME.mutedLight} />
+          </TouchableOpacity>
         </TouchableOpacity>
-      </View>
+      )}
 
-      {/* 3. Distance Radius Selector */}
-      <View style={styles.radiusContainer}>
-        <Text style={styles.radiusLabel}>Radar Distance:</Text>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-          {[0.5, 1.0, 2.0, 5.0, 10.0].map((dist) => (
-            <TouchableOpacity
-              key={dist}
-              onPress={() => setMaxDistance(dist)}
-              style={[
-                styles.radiusPill,
-                maxDistance === dist && styles.radiusPillActive,
-              ]}
-            >
-              <Text
-                style={[
-                  styles.radiusPillText,
-                  maxDistance === dist && styles.radiusPillTextActive,
-                ]}
-              >
-                Within {dist} km
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </ScrollView>
-      </View>
-
-      {/* 4. Category Filter Chips */}
-      <View style={styles.categoryContainer}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-          {CATEGORIES.map((cat) => (
-            <TouchableOpacity
-              key={cat}
-              onPress={() => setSelectedCategory(cat)}
-              style={[
-                styles.categoryChip,
-                selectedCategory === cat && styles.categoryChipActive,
-              ]}
-            >
-              <Text
-                style={[
-                  styles.categoryChipText,
-                  selectedCategory === cat && styles.categoryChipTextActive,
-                ]}
-              >
-                {cat}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </ScrollView>
-      </View>
-
-      {/* 5. Main Content: Radar Map View OR List View */}
+      {/* 2. Main Body: Radar Map OR Discovery List */}
       {viewMode === 'radar' ? (
-        <View style={styles.radarScreenContainer}>
-          <View style={styles.radarCircleWrapper}>
-            <View style={styles.radarRing3} />
-            <View style={styles.radarRing2} />
-            <View style={styles.radarRing1} />
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 12, paddingBottom: 28 }}>
+          {/* Radius Filter Row in Radar mode too */}
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 10 }}>
+            {[0.5, 1.0, 2.0, 5.0, 10.0].map((dist) => (
+              <TouchableOpacity
+                key={dist}
+                onPress={() => setMaxDistance(dist)}
+                style={[styles.radiusPill, maxDistance === dist && styles.radiusPillActive]}
+              >
+                <Text style={[styles.radiusPillText, maxDistance === dist && styles.radiusPillTextActive]}>
+                  {dist} km
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
 
-            <Animated.View
-              style={[
-                styles.radarSweepLine,
-                {
-                  transform: [{ rotate: spin }],
-                },
-              ]}
-            />
-
-            {/* Center User Dot */}
-            <View style={styles.userCenterDot}>
-              <View style={styles.userPulse} />
-              <MapPin size={16} color="#ffffff" />
-            </View>
-
-            {/* Store Radar Blips */}
-            {filteredStores.map((st, i) => {
-              const angles = [45, 120, 210, 300, 160];
-              const angle = (angles[i % angles.length] * Math.PI) / 180;
-              const r = Math.min(st.distance * 35 + 40, 130);
-              const blipX = Math.cos(angle) * r;
-              const blipY = Math.sin(angle) * r;
-
-              return (
-                <TouchableOpacity
-                  key={st.id}
-                  style={[
-                    styles.radarBlip,
-                    {
-                      transform: [
-                        { translateX: blipX },
-                        { translateY: blipY },
-                      ],
-                    },
-                  ]}
-                  onPress={() => setSelectedStore(st)}
-                >
-                  <View style={styles.blipIcon}>
-                    <Store size={12} color="#ffffff" />
-                  </View>
-                  <Text style={styles.blipText} numberOfLines={1}>
-                    {st.name.split(' ')[0]} ({st.distance}km)
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-
-          <Text style={styles.radarFooterNote}>
-            Scanning {filteredStores.length} open shops in live GPS range ({maxDistance} km). Tap any pin to open catalog.
-          </Text>
-        </View>
+          <InteractiveGoogleRadarMap
+            userLocation={{ lat: user?.latitude || 21.1702, lng: user?.longitude || 72.8311 }}
+            stores={filteredStores.map((s) => ({
+              id: s.id,
+              name: s.name,
+              category: s.category,
+              address: s.address,
+              distance: s.distance,
+              walkMinutes: s.walkMinutes,
+              isOpen: s.isOpen,
+              phone: s.phone,
+              rating: s.rating,
+              lat: s.lat ?? s.latitude ?? 21.1702,
+              lng: s.lng ?? s.longitude ?? 72.8311,
+              latitude: s.latitude ?? s.lat ?? 21.1702,
+              longitude: s.longitude ?? s.lng ?? 72.8311,
+            }))}
+            radiusKm={maxDistance}
+            selectedStore={
+              selectedStore
+                ? {
+                    id: selectedStore.id,
+                    name: selectedStore.name,
+                    category: selectedStore.category,
+                    address: selectedStore.address,
+                    distance: selectedStore.distance,
+                    walkMinutes: selectedStore.walkMinutes,
+                    isOpen: selectedStore.isOpen,
+                    phone: selectedStore.phone,
+                    rating: selectedStore.rating,
+                    lat: selectedStore.lat ?? 21.1702,
+                    lng: selectedStore.lng ?? 72.8311,
+                  }
+                : null
+            }
+            onSelectStore={(st) => {
+              if (st) {
+                const found = stores.find((s) => s.id === st.id);
+                if (found) navigation.navigate('StoreDetails', { storeId: found.id, storeData: found });
+              } else {
+                setSelectedStore(null);
+              }
+            }}
+            onChatStore={(st) => {
+              navigation.navigate('Chat', { storeId: st.id, storeName: st.name, storePhone: st.phone });
+            }}
+            onSwitchToList={() => setViewMode('list')}
+          />
+        </ScrollView>
       ) : (
         <ScrollView
-          style={styles.storeList}
-          contentContainerStyle={{ paddingBottom: 80 }}
+          style={[styles.storeList, { paddingHorizontal: horizontalPad }]}
+          contentContainerStyle={{ paddingTop: 6, paddingBottom: 32, maxWidth: listMaxWidth, width: '100%', alignSelf: 'center' }}
           showsVerticalScrollIndicator={false}
         >
-          <View style={styles.listHeaderRow}>
-            <Text style={styles.listSectionTitle}>
-              {filteredStores.length} Dukans Active Around You
-            </Text>
-            <Text style={styles.listLiveIndicator}>🟢 Live GPS Sync</Text>
+          {/* Image 1 Honey-Amber Nearest Counter Hero Card */}
+          {nearestOpenStore ? (
+            <TouchableOpacity
+              style={styles.amberHeroCard}
+              activeOpacity={0.9}
+              onPress={() => navigation.navigate('StoreDetails', { storeId: nearestOpenStore.id, storeData: nearestOpenStore })}
+            >
+              <View style={styles.amberHeroTopRow}>
+                <View style={styles.amberHeroPill}>
+                  <Text style={styles.amberHeroPillText}>
+                    {forcedView === 'deals' && liveDealStores.length > 0 ? 'TOP FLASH OFFER' : 'NEAREST OPEN COUNTER'}
+                  </Text>
+                </View>
+                <View style={styles.amberArrowCircle}>
+                  <ArrowUpRight size={15} color={THEME.amber} />
+                </View>
+              </View>
+
+              <Text style={styles.amberHeroTitle} numberOfLines={1}>
+                {nearestOpenStore.name}
+              </Text>
+              <Text style={styles.amberHeroSub} numberOfLines={1}>
+                {nearestOpenStore.category} • {nearestOpenStore.distance} km ({nearestOpenStore.walkMinutes} min walk)
+              </Text>
+
+              <View style={styles.amberHeroFooter}>
+                <View style={styles.amberStatusTag}>
+                  <View style={[styles.statusDot, { backgroundColor: nearestOpenStore.isOpen ? THEME.emerald : THEME.crimson }]} />
+                  <Text style={styles.amberStatusTagText}>
+                    {nearestOpenStore.isOpen ? 'Ready for 10m pickup' : 'Closed now'}
+                  </Text>
+                </View>
+                <Text style={styles.amberRatingText}>★ {nearestOpenStore.rating.toFixed(1)}</Text>
+              </View>
+            </TouchableOpacity>
+          ) : null}
+
+          {/* Image 1 Four Rounded Quick-Action Tiles */}
+          <View style={styles.quickActionGrid}>
+            <TouchableOpacity
+              style={styles.quickTile}
+              onPress={() => {
+                if (navigation.getParent) {
+                  setViewMode('radar');
+                }
+                try {
+                  navigation.navigate('MapTab');
+                } catch {
+                  setViewMode('radar');
+                }
+              }}
+            >
+              <View style={styles.quickTileIconBox}>
+                <Compass size={19} color={THEME.ink} />
+              </View>
+              <Text style={styles.quickTileLabel} numberOfLines={1}>Live Map</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity style={styles.quickTile} onPress={() => setEnquiryModalVisible(true)}>
+              <View style={[styles.quickTileIconBox, { backgroundColor: THEME.crimsonSoft }]}>
+                <Zap size={19} color={THEME.crimson} />
+              </View>
+              <Text style={styles.quickTileLabel} numberOfLines={1}>Enquiry</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.quickTile}
+              onPress={() => {
+                try {
+                  navigation.navigate('DealsTab');
+                } catch {}
+              }}
+            >
+              <View style={[styles.quickTileIconBox, { backgroundColor: THEME.amberSoft }]}>
+                <Tag size={19} color={THEME.ink} />
+              </View>
+              <Text style={styles.quickTileLabel} numberOfLines={1}>Deals</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.quickTile}
+              onPress={() => navigation.navigate('Settings')}
+            >
+              <View style={styles.quickTileIconBox}>
+                <Settings size={19} color={THEME.ink} />
+              </View>
+              <Text style={styles.quickTileLabel} numberOfLines={1}>Prefs</Text>
+            </TouchableOpacity>
           </View>
 
-          {filteredStores.map((store) => (
-            <View key={store.id} style={styles.storeCard}>
-              {/* Card Banner Header */}
-              <View style={[styles.cardHeader, { backgroundColor: store.bannerColor }]}>
-                <View style={styles.cardHeaderLeft}>
-                  <Text style={styles.cardTitle}>{store.name}</Text>
-                  <Text style={styles.cardCategory}>{store.category}</Text>
-                </View>
-                <View style={styles.distanceBadge}>
-                  <Text style={styles.distanceText}>{store.distance} km</Text>
-                  <Text style={styles.walkTime}>{store.walkMinutes} min walk</Text>
-                </View>
-              </View>
+          {/* Distance Radius Selector */}
+          <View style={styles.filterRowWrap}>
+            <Text style={styles.filterSectionLabel}>RADIUS</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+              {[0.5, 1.0, 2.0, 5.0, 10.0].map((dist) => (
+                <TouchableOpacity
+                  key={dist}
+                  onPress={() => setMaxDistance(dist)}
+                  style={[styles.radiusPill, maxDistance === dist && styles.radiusPillActive]}
+                >
+                  <Text style={[styles.radiusPillText, maxDistance === dist && styles.radiusPillTextActive]}>
+                    {dist} km
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          </View>
 
-              {/* Status & Deal Banner */}
-              <View style={styles.cardBody}>
-                <View style={styles.statusPillRow}>
-                  <Text style={styles.storeStatusBadge}>{store.statusBadge}</Text>
-                  <Text style={styles.ratingBadge}>★ {store.rating}</Text>
-                </View>
-
-                {store.activeDeal && (
-                  <View style={styles.dealPill}>
-                    <Sparkles size={14} color="#e11d48" />
-                    <Text style={styles.dealText}>{store.activeDeal}</Text>
-                  </View>
-                )}
-
-                <Text style={styles.addressLine} numberOfLines={1}>
-                  📍 {store.address}
+          {/* Category Filter Pills */}
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 14 }}>
+            {CATEGORIES.map((cat) => (
+              <TouchableOpacity
+                key={cat}
+                onPress={() => setSelectedCategory(cat)}
+                style={[styles.categoryChip, selectedCategory === cat && styles.categoryChipActive]}
+              >
+                <Text style={[styles.categoryChipText, selectedCategory === cat && styles.categoryChipTextActive]}>
+                  {cat}
                 </Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
 
-                {/* Showcase Items Carousel / Chips */}
-                <View style={styles.showcaseBox}>
-                  <Text style={styles.showcaseLabel}>POPULAR RIGHT NOW:</Text>
-                  <View style={styles.showcaseChips}>
-                    {store.showcaseProducts.map((p, idx) => (
-                      <View key={idx} style={styles.productChip}>
-                        <Text style={styles.productChipName}>{p.name}</Text>
-                        <Text style={styles.productChipPrice}>₹{p.price}</Text>
+          {/* Section Heading */}
+          <View style={styles.listHeaderRow}>
+            <Text style={styles.listSectionTitle}>
+              {forcedView === 'deals'
+                ? liveDealStores.length > 0
+                  ? `${liveDealStores.length} Active Flash Offers`
+                  : 'Nearby Verified Counters'
+                : `${filteredStores.length} Stores Nearby`}
+            </Text>
+            <View style={styles.liveSyncChip}>
+              <View style={styles.liveDot} />
+              <Text style={styles.liveSyncText}>Live GPS</Text>
+            </View>
+          </View>
+
+          {forcedView === 'deals' && liveDealStores.length === 0 && filteredStores.length > 0 && (
+            <View style={styles.dealsFallbackNote}>
+              <Text style={styles.dealsFallbackText}>
+                No flash coupon tags active right now — showing verified neighborhood counters.
+              </Text>
+            </View>
+          )}
+
+          {/* Stores Feed */}
+          {filteredStores.length === 0 ? (
+            <View style={styles.emptyStoreBox}>
+              <Store size={40} color={THEME.mutedLight} />
+              <Text style={styles.emptyStoreTitle}>No Dukans Found in {maxDistance} km</Text>
+              <Text style={styles.emptyStoreSub}>
+                Widen your radar distance or clear the category filter to discover local counters.
+              </Text>
+            </View>
+          ) : (
+            <View style={isTablet ? styles.storeGridWrap : undefined}>
+              {filteredStores.map((store) => (
+                <View key={store.id} style={[styles.storeCard, isTablet && styles.storeCardTablet]}>
+                  {/* Clean Editorial Store Banner */}
+                  <TouchableOpacity
+                    activeOpacity={0.92}
+                    onPress={() => navigation.navigate('StoreDetails', { storeId: store.id, storeData: store })}
+                    style={[styles.cardHeader, { backgroundColor: store.bannerColor }]}
+                  >
+                    {store.banner_url ? (
+                      <Image source={{ uri: store.banner_url }} style={styles.cardHeaderBannerImg} />
+                    ) : null}
+                    <View style={styles.cardHeaderOverlay} />
+
+                    <View style={styles.cardHeaderLeft}>
+                      {store.logo_url ? (
+                        <Image source={{ uri: store.logo_url }} style={styles.cardStoreLogo} />
+                      ) : (
+                        <View style={styles.cardStoreLogoFallback}>
+                          <Store color={THEME.ink} size={18} />
+                        </View>
+                      )}
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text style={[styles.cardTitle, { fontSize: scaleFont(16) }]} numberOfLines={1}>
+                          {store.name}
+                        </Text>
+                        <Text style={styles.cardCategory} numberOfLines={1}>
+                          {store.category}
+                        </Text>
                       </View>
-                    ))}
+                    </View>
+
+                    <View style={styles.distanceBadge}>
+                      <Text style={styles.distanceText}>{store.distance} km</Text>
+                      <Text style={styles.walkTime}>{store.walkMinutes} min</Text>
+                    </View>
+                  </TouchableOpacity>
+
+                  {/* Card Body */}
+                  <View style={styles.cardBody}>
+                    <View style={styles.statusPillRow}>
+                      <View style={[styles.statusBadgeChip, !store.isOpen && styles.statusBadgeChipClosed]}>
+                        <View style={[styles.statusDot, { backgroundColor: store.isOpen ? THEME.emerald : THEME.crimson }]} />
+                        <Text style={[styles.storeStatusBadge, !store.isOpen && styles.storeStatusClosed]}>
+                          {store.statusBadge}
+                        </Text>
+                      </View>
+                      <View style={styles.ratingPill}>
+                        <Text style={styles.ratingBadge}>★ {store.rating.toFixed(1)}</Text>
+                      </View>
+                    </View>
+
+                    {store.activeDeal && (
+                      <View style={styles.dealPill}>
+                        <Sparkles size={13} color={THEME.crimson} />
+                        <Text style={[styles.dealText, { flex: 1 }]} numberOfLines={1}>
+                          {store.activeDeal}
+                        </Text>
+                      </View>
+                    )}
+
+                    <Text style={styles.addressLine} numberOfLines={1}>
+                      {store.address || 'Local Market Area'}
+                    </Text>
+
+                    {/* Popular Products Strip */}
+                    <View style={styles.showcaseBox}>
+                      <Text style={styles.showcaseLabel}>FEATURED AT COUNTER</Text>
+                      <View style={styles.showcaseChips}>
+                        {store.showcaseProducts.map((p, idx) => (
+                          <View key={idx} style={styles.productChip}>
+                            {p.imageUrl || p.image_url ? (
+                              <Image source={{ uri: p.imageUrl || p.image_url }} style={styles.productChipThumb} />
+                            ) : null}
+                            <Text style={styles.productChipName} numberOfLines={1}>
+                              {p.name}
+                            </Text>
+                            {p.price > 0 && <Text style={styles.productChipPrice}>₹{p.price}</Text>}
+                          </View>
+                        ))}
+                      </View>
+                    </View>
+
+                    {/* Editorial Action Row */}
+                    <View style={styles.actionRow}>
+                      <TouchableOpacity
+                        style={styles.catalogBtn}
+                        onPress={() => navigation.navigate('StoreDetails', { storeId: store.id, storeData: store })}
+                      >
+                        <ShoppingBag size={14} color={THEME.ink} />
+                        <Text style={styles.catalogBtnText} numberOfLines={1}>
+                          {isSmallPhone ? 'Catalog' : 'Browse Catalog'}
+                        </Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={styles.chatActionBtn}
+                        onPress={() => navigation.navigate('Chat', { storeId: store.id, storeName: store.name, storePhone: store.phone })}
+                      >
+                        <MessageCircle size={14} color={THEME.card} />
+                        <Text style={styles.chatActionBtnText} numberOfLines={1}>
+                          Live Chat
+                        </Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={styles.callActionBtn}
+                        onPress={() => Linking.openURL(`tel:${store.phone}`)}
+                      >
+                        <Phone size={15} color={THEME.emerald} />
+                      </TouchableOpacity>
+                    </View>
                   </View>
                 </View>
-
-                {/* Action Buttons: Catalog, Call, Socket Chat */}
-                <View style={styles.actionRow}>
-                  <TouchableOpacity
-                    style={styles.catalogBtn}
-                    onPress={() => setSelectedStore(store)}
-                  >
-                    <ShoppingBag size={15} color="#2874f0" />
-                    <Text style={styles.catalogBtnText}>View Catalog</Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={styles.chatActionBtn}
-                    onPress={() => {
-                      setChatStore(store);
-                      setChatMessages([
-                        {
-                          sender: 'store',
-                          text: `Namaste! Connected with ${store.name}. How can we serve you today?`,
-                          time: 'Just now',
-                        },
-                      ]);
-                    }}
-                  >
-                    <MessageCircle size={15} color="#ffffff" />
-                    <Text style={styles.chatActionBtnText}>Live Chat</Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={styles.callActionBtn}
-                    onPress={() => Linking.openURL(`tel:${store.phone}`)}
-                  >
-                    <Phone size={15} color="#16a34a" />
-                  </TouchableOpacity>
-                </View>
-              </View>
+              ))}
             </View>
-          ))}
+          )}
         </ScrollView>
       )}
 
-      {/* 6. Store Catalog & Detail Modal */}
+      {/* Store Catalog Quick Modal (preserved) */}
       <Modal visible={!!selectedStore} animationType="slide">
         {selectedStore && (
-          <SafeAreaView style={styles.modalSafe}>
+          <View style={[styles.modalSafe, { paddingTop: topInset + 6, paddingBottom: bottomInset }]}>
             <View style={styles.modalHeader}>
               <View>
                 <Text style={styles.modalStoreName}>{selectedStore.name}</Text>
                 <Text style={styles.modalCategory}>{selectedStore.category}</Text>
               </View>
-              <TouchableOpacity
-                onPress={() => setSelectedStore(null)}
-                style={styles.closeModalBtn}
-              >
-                <X size={20} color="#1e293b" />
+              <TouchableOpacity onPress={() => setSelectedStore(null)} style={styles.closeModalBtn}>
+                <X size={20} color={THEME.ink} />
               </TouchableOpacity>
             </View>
 
             <ScrollView style={styles.modalBody}>
               <View style={styles.modalBannerCard}>
-                <Text style={styles.modalAddress}>📍 {selectedStore.address}</Text>
+                <Text style={styles.modalAddress}>{selectedStore.address}</Text>
                 <Text style={styles.modalDist}>
-                  Distance: {selectedStore.distance} km • {selectedStore.walkMinutes} min walk away
+                  Distance: {selectedStore.distance} km • {selectedStore.walkMinutes} min walk
                 </Text>
                 <View style={styles.modalContactRow}>
                   <TouchableOpacity
@@ -692,7 +935,9 @@ export default function HomeScreen({ navigation }: any) {
                     onPress={() => {
                       const st = selectedStore;
                       setSelectedStore(null);
-                      setChatStore(st);
+                      if (st?.id) {
+                        navigation.navigate('Chat', { storeId: st.id, storeName: st.name });
+                      }
                     }}
                   >
                     <MessageCircle size={14} color="#ffffff" />
@@ -707,18 +952,14 @@ export default function HomeScreen({ navigation }: any) {
                 <View key={idx} style={styles.catalogItemCard}>
                   <View style={{ flex: 1 }}>
                     <View style={styles.catalogBadgeRow}>
-                      <Text style={styles.catalogTypeBadge}>
-                        {item.type === 'service' ? 'SERVICE' : 'PRODUCT'}
-                      </Text>
-                      {item.stockStatus && (
-                        <Text style={styles.catalogStockBadge}>{item.stockStatus}</Text>
-                      )}
+                      <Text style={styles.catalogTypeBadge}>{item.type === 'service' ? 'SERVICE' : 'PRODUCT'}</Text>
+                      {item.stockStatus && <Text style={styles.catalogStockBadge}>{item.stockStatus}</Text>}
                     </View>
                     <Text style={styles.catalogItemTitle}>{item.name}</Text>
-                    <Text style={styles.catalogItemDesc}>{item.desc}</Text>
+                    {!!item.desc && <Text style={styles.catalogItemDesc}>{item.desc}</Text>}
                     <View style={styles.priceRow}>
                       <Text style={styles.catalogItemPrice}>₹{item.price}</Text>
-                      {item.mrp && <Text style={styles.catalogItemMrp}>₹{item.mrp}</Text>}
+                      {item.mrp && item.mrp > item.price && <Text style={styles.catalogItemMrp}>₹{item.mrp}</Text>}
                       {item.unit && <Text style={styles.catalogItemUnit}>/ {item.unit}</Text>}
                     </View>
                   </View>
@@ -726,16 +967,15 @@ export default function HomeScreen({ navigation }: any) {
                   <TouchableOpacity
                     style={styles.orderEnquireBtn}
                     onPress={() => {
+                      const st = selectedStore;
                       setSelectedStore(null);
-                      setChatStore(selectedStore);
-                      setChatMessages((prev) => [
-                        ...prev,
-                        {
-                          sender: 'user',
-                          text: `Hi, I am interested in ordering: "${item.name}" (₹${item.price}). Is it ready?`,
-                          time: 'Now',
-                        },
-                      ]);
+                      if (st?.id) {
+                        navigation.navigate('Chat', {
+                          storeId: st.id,
+                          storeName: st.name,
+                          initialMsg: `Hi, I am interested in ordering: "${item.name}" (₹${item.price}). Is it ready?`,
+                        });
+                      }
                     }}
                   >
                     <Text style={styles.orderEnquireText}>Enquire</Text>
@@ -743,65 +983,62 @@ export default function HomeScreen({ navigation }: any) {
                 </View>
               ))}
             </ScrollView>
-          </SafeAreaView>
+          </View>
         )}
       </Modal>
 
-      {/* 7. Reverse Enquiry Modal */}
+      {/* Reverse Enquiry Modal */}
       <Modal visible={enquiryModalVisible} transparent animationType="fade">
-        <View style={styles.modalOverlay}>
-          <View style={styles.enquiryCardModal}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.modalOverlay}>
+          <View style={[styles.enquiryCardModal, { maxWidth: modalMaxWidth }]}>
             <View style={styles.enquiryModalHeader}>
               <View style={styles.enquiryModalIcon}>
-                <Zap size={20} color="#ffffff" />
+                <Zap size={18} color={THEME.amber} />
               </View>
               <Text style={styles.enquiryModalTitle}>Radar Reverse Enquiry</Text>
               <TouchableOpacity onPress={() => setEnquiryModalVisible(false)}>
-                <X size={20} color="#64748b" />
+                <X size={20} color={THEME.muted} />
               </TouchableOpacity>
             </View>
 
             <Text style={styles.enquiryModalSub}>
-              Tell local shops what product or service you need right now. All shops within {maxDistance} km will get your request instantly.
+              Tell local shops what item or service you need. Counters within {maxDistance} km receive your request live.
             </Text>
 
             <TextInput
               style={styles.enquiryInput}
-              placeholder="E.g. Need 5L Mustard Oil or urgent puncture repair or Xerox printout..."
-              placeholderTextColor="#94a3b8"
+              placeholder="E.g. Need 5L Mustard Oil or urgent pharmacy item..."
+              placeholderTextColor={THEME.mutedLight}
               multiline
               numberOfLines={4}
               value={enquiryText}
               onChangeText={setEnquiryText}
             />
 
-            <TouchableOpacity
-              style={styles.broadcastBtn}
-              onPress={handleBroadcastEnquiry}
-            >
-              <Radar size={18} color="#ffffff" />
+            <TouchableOpacity style={styles.broadcastBtn} onPress={handleBroadcastEnquiry}>
+              <Radar size={17} color="#ffffff" />
               <Text style={styles.broadcastBtnText}>Broadcast to Nearby Shops</Text>
             </TouchableOpacity>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
-      {/* 8. Live 1-on-1 Socket Chat Modal */}
+      {/* Fallback Quick Chat Modal */}
       <Modal visible={!!chatStore} animationType="slide">
         {chatStore && (
-          <SafeAreaView style={styles.modalSafe}>
+          <View style={[styles.modalSafe, { paddingTop: topInset + 6, paddingBottom: bottomInset }]}>
             <View style={styles.chatHeader}>
               <View style={styles.chatHeaderInfo}>
                 <View style={styles.chatAvatar}>
-                  <Store size={18} color="#ffffff" />
+                  <Store size={18} color={THEME.amber} />
                 </View>
                 <View>
                   <Text style={styles.chatTitle}>{chatStore.name}</Text>
-                  <Text style={styles.chatOnlineText}>🟢 Connected via Socket.io Live Desk</Text>
+                  <Text style={styles.chatOnlineText}>Connected via Socket.io Live Desk</Text>
                 </View>
               </View>
               <TouchableOpacity onPress={() => setChatStore(null)}>
-                <X size={22} color="#1e293b" />
+                <X size={22} color={THEME.ink} />
               </TouchableOpacity>
             </View>
 
@@ -809,17 +1046,9 @@ export default function HomeScreen({ navigation }: any) {
               {chatMessages.map((msg, i) => (
                 <View
                   key={i}
-                  style={[
-                    styles.chatBubble,
-                    msg.sender === 'user' ? styles.chatBubbleUser : styles.chatBubbleStore,
-                  ]}
+                  style={[styles.chatBubble, msg.sender === 'user' ? styles.chatBubbleUser : styles.chatBubbleStore]}
                 >
-                  <Text
-                    style={[
-                      styles.chatBubbleText,
-                      msg.sender === 'user' ? styles.chatTextUser : styles.chatTextStore,
-                    ]}
-                  >
+                  <Text style={[styles.chatBubbleText, msg.sender === 'user' ? styles.chatTextUser : styles.chatTextStore]}>
                     {msg.text}
                   </Text>
                   <Text style={styles.chatTime}>{msg.time}</Text>
@@ -827,18 +1056,11 @@ export default function HomeScreen({ navigation }: any) {
               ))}
             </ScrollView>
 
-            {/* Quick Chips */}
             <View style={styles.chatQuickChips}>
-              <TouchableOpacity
-                style={styles.quickPrompt}
-                onPress={() => setChatInput('Is this available right now for pickup?')}
-              >
-                <Text style={styles.quickPromptText}>Is this ready for pickup?</Text>
+              <TouchableOpacity style={styles.quickPrompt} onPress={() => setChatInput('Is this available right now for pickup?')}>
+                <Text style={styles.quickPromptText}>Ready for pickup?</Text>
               </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.quickPrompt}
-                onPress={() => setChatInput('Can you do home delivery to Sector 5?')}
-              >
+              <TouchableOpacity style={styles.quickPrompt} onPress={() => setChatInput('Can you do local delivery?')}>
                 <Text style={styles.quickPromptText}>Delivery available?</Text>
               </TouchableOpacity>
             </View>
@@ -846,359 +1068,555 @@ export default function HomeScreen({ navigation }: any) {
             <View style={styles.chatInputRow}>
               <TextInput
                 style={styles.chatInput}
-                placeholder="Type your message or enquiry..."
-                placeholderTextColor="#94a3b8"
+                placeholder="Type your message..."
+                placeholderTextColor={THEME.mutedLight}
                 value={chatInput}
                 onChangeText={setChatInput}
               />
               <TouchableOpacity style={styles.sendBtn} onPress={handleSendMessage}>
-                <Send size={18} color="#ffffff" />
+                <Send size={17} color="#ffffff" />
               </TouchableOpacity>
             </View>
-          </SafeAreaView>
+          </View>
         )}
       </Modal>
-    </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f1f3f6',
+    backgroundColor: THEME.bg,
   },
   header: {
-    backgroundColor: '#2874f0',
-    paddingHorizontal: 14,
-    paddingTop: 12,
-    paddingBottom: 12,
+    backgroundColor: THEME.card,
+    paddingBottom: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: THEME.border,
   },
   topRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 8,
+    justifyContent: 'space-between',
+    marginBottom: 12,
   },
   brandContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
+    flex: 1,
+    minWidth: 0,
+    marginRight: 8,
   },
   logoBadge: {
-    width: 32,
-    height: 32,
-    borderRadius: 8,
-    backgroundColor: '#ffffff',
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: THEME.amber,
     alignItems: 'center',
     justifyContent: 'center',
   },
   brandTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: 7,
   },
   brandTitle: {
-    fontSize: 19,
-    fontWeight: '900',
-    color: '#ffffff',
-    fontStyle: 'italic',
+    fontFamily: THEME.displayFont,
+    fontWeight: '700',
+    color: THEME.ink,
+    letterSpacing: -0.3,
   },
-  plusPill: {
-    backgroundColor: '#1a5bc7',
-    paddingHorizontal: 5,
-    paddingVertical: 1,
-    borderRadius: 4,
+  amberBadge: {
+    backgroundColor: THEME.surfaceAlt,
+    borderWidth: 1,
+    borderColor: THEME.border,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 99,
   },
-  plusText: {
-    color: '#ffe500',
-    fontSize: 10,
-    fontWeight: '900',
-    fontStyle: 'italic',
+  amberBadgeText: {
+    fontSize: 9,
+    fontWeight: '800',
+    color: THEME.crimson,
+    letterSpacing: 0.4,
   },
-  brandSub: {
-    color: '#bfdbfe',
-    fontSize: 10,
-    fontWeight: '600',
+  locationInline: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 2,
+  },
+  locationInlineText: {
+    fontSize: 12,
+    color: THEME.muted,
+    fontWeight: '500',
+    flex: 1,
   },
   userActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 8,
   },
-  radarToggleBtn: {
-    flexDirection: 'row',
+  iconCircleBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: THEME.surfaceAlt,
     alignItems: 'center',
-    gap: 4,
-    backgroundColor: '#1a5bc7',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 20,
+    justifyContent: 'center',
     borderWidth: 1,
-    borderColor: '#ffe500',
-  },
-  radarToggleText: {
-    color: '#ffffff',
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  signOutBtn: {
-    paddingHorizontal: 8,
-    paddingVertical: 6,
-    borderRadius: 8,
-    backgroundColor: 'rgba(255,255,255,0.15)',
-  },
-  signOutText: {
-    color: '#ffffff',
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  locationPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: 'rgba(0,0,0,0.18)',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 6,
-    marginBottom: 8,
-  },
-  locationText: {
-    color: '#ffffff',
-    fontSize: 11,
-    fontWeight: '600',
+    borderColor: THEME.border,
   },
   searchBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#ffffff',
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    height: 40,
+    backgroundColor: THEME.bg,
+    borderRadius: RADIUS.md,
+    paddingHorizontal: 13,
+    paddingVertical: Platform.OS === 'ios' ? 10 : 8,
+    borderWidth: 1,
+    borderColor: THEME.border,
     gap: 8,
-    shadowColor: '#000',
-    shadowOpacity: 0.1,
-    shadowRadius: 3,
-    elevation: 2,
   },
   searchInput: {
     flex: 1,
-    fontSize: 13,
-    color: '#0f172a',
+    fontSize: 14,
+    color: THEME.ink,
+    paddingVertical: 0,
   },
-  quickBar: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-  },
-  reverseEnquiryCard: {
+  incomingAlertBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#ffffff',
-    borderRadius: 10,
-    padding: 10,
+    backgroundColor: THEME.ink,
+    marginTop: 10,
+    borderRadius: RADIUS.lg,
+    padding: 12,
     gap: 10,
-    borderWidth: 1,
-    borderColor: '#dbeafe',
+    elevation: 4,
+    shadowColor: '#000',
+    shadowOpacity: 0.14,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
   },
-  enquiryIconBg: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: '#2874f0',
+  incomingAlertIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: THEME.amber,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  enquiryTitle: {
+  incomingAlertTitle: {
+    color: '#ffffff',
     fontSize: 13,
-    fontWeight: '800',
-    color: '#1e3a8a',
+    fontWeight: '700',
   },
-  enquiryDesc: {
-    fontSize: 11,
-    color: '#64748b',
-    marginTop: 1,
+  incomingAlertBody: {
+    color: '#D6D3CD',
+    fontSize: 11.5,
+    marginTop: 2,
   },
-  radiusContainer: {
+  amberHeroCard: {
+    backgroundColor: THEME.amber,
+    borderRadius: RADIUS.xl,
+    padding: 18,
+    marginTop: 8,
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: '#E5B42F',
+    shadowColor: '#1A1918',
+    shadowOpacity: 0.06,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 2,
+  },
+  amberHeroTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 4,
-    gap: 8,
+    justifyContent: 'space-between',
+    marginBottom: 10,
   },
-  radiusLabel: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#475569',
-  },
-  radiusPill: {
-    backgroundColor: '#e2e8f0',
+  amberHeroPill: {
+    backgroundColor: 'rgba(26,25,24,0.1)',
     paddingHorizontal: 10,
     paddingVertical: 4,
-    borderRadius: 14,
-    marginRight: 6,
+    borderRadius: 99,
+  },
+  amberHeroPillText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: THEME.ink,
+    letterSpacing: 0.6,
+  },
+  amberArrowCircle: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: THEME.ink,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  amberHeroTitle: {
+    fontFamily: THEME.displayFont,
+    fontSize: 22,
+    fontWeight: '700',
+    color: THEME.ink,
+  },
+  amberHeroSub: {
+    fontSize: 13,
+    color: '#3F3A28',
+    fontWeight: '600',
+    marginTop: 4,
+  },
+  amberHeroFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 14,
+  },
+  amberStatusTag: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: THEME.card,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 99,
+  },
+  statusDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+  },
+  amberStatusTagText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: THEME.ink,
+  },
+  amberRatingText: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: THEME.ink,
+  },
+  quickActionGrid: {
+    flexDirection: 'row',
+    gap: 10,
+    marginBottom: 16,
+  },
+  quickTile: {
+    flex: 1,
+    backgroundColor: THEME.card,
+    borderRadius: RADIUS.lg,
+    paddingVertical: 12,
+    paddingHorizontal: 6,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: THEME.border,
+  },
+  quickTileIconBox: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: THEME.surfaceAlt,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 6,
+  },
+  quickTileLabel: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: THEME.ink,
+  },
+  filterRowWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginBottom: 10,
+  },
+  filterSectionLabel: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    color: THEME.muted,
+    letterSpacing: 0.7,
+  },
+  radiusPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 99,
+    backgroundColor: THEME.card,
+    borderWidth: 1,
+    borderColor: THEME.border,
+    marginRight: 7,
   },
   radiusPillActive: {
-    backgroundColor: '#2874f0',
+    backgroundColor: THEME.ink,
+    borderColor: THEME.ink,
   },
   radiusPillText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#475569',
+    fontSize: 12,
+    fontWeight: '600',
+    color: THEME.muted,
   },
   radiusPillTextActive: {
     color: '#ffffff',
   },
-  categoryContainer: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderBottomWidth: 1,
-    borderBottomColor: '#e2e8f0',
-  },
   categoryChip: {
-    paddingHorizontal: 12,
-    paddingVertical: 5,
-    backgroundColor: '#ffffff',
-    borderRadius: 20,
-    marginRight: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 99,
+    backgroundColor: THEME.surfaceAlt,
+    marginRight: 8,
     borderWidth: 1,
-    borderColor: '#cbd5e1',
+    borderColor: THEME.border,
   },
   categoryChipActive: {
-    backgroundColor: '#2874f0',
-    borderColor: '#2874f0',
+    backgroundColor: THEME.crimson,
+    borderColor: THEME.crimson,
   },
   categoryChipText: {
-    fontSize: 12,
+    fontSize: 12.5,
     fontWeight: '600',
-    color: '#334155',
+    color: THEME.inkSoft,
   },
   categoryChipTextActive: {
     color: '#ffffff',
-    fontWeight: '700',
   },
   storeList: {
     flex: 1,
-    paddingHorizontal: 12,
-    paddingTop: 8,
   },
   listHeaderRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 8,
+    justifyContent: 'space-between',
+    marginBottom: 12,
   },
   listSectionTitle: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: '#1e293b',
+    fontFamily: THEME.displayFont,
+    fontSize: 19,
+    fontWeight: '700',
+    color: THEME.ink,
   },
-  listLiveIndicator: {
+  liveSyncChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: THEME.emeraldSoft,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 99,
+  },
+  liveDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: THEME.emerald,
+  },
+  liveSyncText: {
     fontSize: 11,
     fontWeight: '700',
-    color: '#16a34a',
+    color: THEME.emerald,
+  },
+  dealsFallbackNote: {
+    backgroundColor: THEME.amberSoft,
+    padding: 10,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: '#EAD07A',
+    marginBottom: 12,
+  },
+  dealsFallbackText: {
+    fontSize: 12,
+    color: THEME.ink,
+    fontWeight: '600',
+  },
+  emptyStoreBox: {
+    backgroundColor: THEME.card,
+    borderRadius: RADIUS.xl,
+    padding: 32,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: THEME.border,
+  },
+  emptyStoreTitle: {
+    fontFamily: THEME.displayFont,
+    fontSize: 17,
+    fontWeight: '700',
+    color: THEME.ink,
+    marginTop: 10,
+  },
+  emptyStoreSub: {
+    fontSize: 13,
+    color: THEME.muted,
+    textAlign: 'center',
+    marginTop: 6,
+    lineHeight: 19,
+  },
+  storeGridWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 14,
   },
   storeCard: {
-    backgroundColor: '#ffffff',
-    borderRadius: 10,
-    marginBottom: 12,
+    backgroundColor: THEME.card,
+    borderRadius: RADIUS.xl,
     overflow: 'hidden',
-    shadowColor: '#000',
-    shadowOpacity: 0.05,
-    shadowRadius: 4,
-    elevation: 2,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: THEME.border,
+    marginBottom: 16,
+    shadowColor: '#1A1918',
+    shadowOpacity: 0.04,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 1,
+  },
+  storeCardTablet: {
+    width: '48.5%',
   },
   cardHeader: {
+    padding: 14,
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    paddingHorizontal: 12,
-    paddingVertical: 10,
     alignItems: 'center',
+    justifyContent: 'space-between',
+    position: 'relative',
+    minHeight: 74,
+  },
+  cardHeaderBannerImg: {
+    ...StyleSheet.absoluteFillObject,
+    resizeMode: 'cover',
+  },
+  cardHeaderOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(26, 25, 24, 0.56)',
   },
   cardHeaderLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
     flex: 1,
+    minWidth: 0,
+    marginRight: 8,
+    zIndex: 2,
+  },
+  cardStoreLogo: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    borderWidth: 2,
+    borderColor: '#ffffff',
+  },
+  cardStoreLogoFallback: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: THEME.amber,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   cardTitle: {
-    fontSize: 15,
-    fontWeight: '800',
+    fontFamily: THEME.displayFont,
+    fontWeight: '700',
     color: '#ffffff',
   },
   cardCategory: {
-    fontSize: 11,
-    color: '#e2e8f0',
+    fontSize: 12,
+    color: '#EDEAE3',
     marginTop: 2,
   },
   distanceBadge: {
-    backgroundColor: 'rgba(255,255,255,0.2)',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 8,
-    alignItems: 'flex-end',
+    backgroundColor: 'rgba(255,255,255,0.92)',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: RADIUS.md,
+    alignItems: 'center',
+    zIndex: 2,
   },
   distanceText: {
     fontSize: 12,
     fontWeight: '800',
-    color: '#ffffff',
+    color: THEME.ink,
   },
   walkTime: {
-    fontSize: 9,
-    color: '#f8fafc',
+    fontSize: 10,
+    color: THEME.muted,
+    fontWeight: '600',
   },
   cardBody: {
-    padding: 12,
+    padding: 14,
   },
   statusPillRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 6,
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
+  statusBadgeChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: THEME.emeraldSoft,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 99,
+  },
+  statusBadgeChipClosed: {
+    backgroundColor: THEME.crimsonSoft,
   },
   storeStatusBadge: {
-    fontSize: 11,
+    fontSize: 10.5,
     fontWeight: '800',
-    color: '#16a34a',
+    color: THEME.emerald,
+    letterSpacing: 0.4,
+  },
+  storeStatusClosed: {
+    color: THEME.crimson,
+  },
+  ratingPill: {
+    backgroundColor: THEME.amberSoft,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 99,
   },
   ratingBadge: {
-    backgroundColor: '#16a34a',
-    color: '#ffffff',
+    fontSize: 12,
     fontWeight: '800',
-    fontSize: 11,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 4,
+    color: THEME.ink,
   },
   dealPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    backgroundColor: '#ffe4e6',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 6,
+    gap: 6,
+    backgroundColor: THEME.crimsonSoft,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: RADIUS.sm,
     marginBottom: 8,
   },
   dealText: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
-    color: '#e11d48',
+    color: THEME.crimson,
   },
   addressLine: {
-    fontSize: 11,
-    color: '#64748b',
-    marginBottom: 8,
-  },
-  showcaseBox: {
-    backgroundColor: '#f8fafc',
-    borderRadius: 8,
-    padding: 8,
+    fontSize: 12.5,
+    color: THEME.muted,
     marginBottom: 10,
   },
+  showcaseBox: {
+    backgroundColor: THEME.bg,
+    borderRadius: RADIUS.md,
+    padding: 10,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: THEME.border,
+  },
   showcaseLabel: {
-    fontSize: 9,
+    fontSize: 9.5,
     fontWeight: '800',
-    color: '#94a3b8',
-    letterSpacing: 0.5,
-    marginBottom: 4,
+    color: THEME.muted,
+    letterSpacing: 0.7,
+    marginBottom: 6,
   },
   showcaseChips: {
     flexDirection: 'row',
@@ -1206,29 +1624,37 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   productChip: {
-    backgroundColor: '#ffffff',
-    borderWidth: 1,
-    borderColor: '#e2e8f0',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
     flexDirection: 'row',
-    gap: 6,
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: THEME.card,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: RADIUS.sm,
+    borderWidth: 1,
+    borderColor: THEME.border,
+    maxWidth: '48%',
+  },
+  productChipThumb: {
+    width: 20,
+    height: 20,
+    borderRadius: 5,
   },
   productChipName: {
-    fontSize: 11,
+    fontSize: 11.5,
     fontWeight: '600',
-    color: '#334155',
+    color: THEME.ink,
+    flexShrink: 1,
   },
   productChipPrice: {
-    fontSize: 11,
+    fontSize: 11.5,
     fontWeight: '800',
-    color: '#2874f0',
+    color: THEME.crimson,
   },
   actionRow: {
     flexDirection: 'row',
-    gap: 8,
     alignItems: 'center',
+    gap: 8,
   },
   catalogBtn: {
     flex: 1,
@@ -1236,242 +1662,142 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    backgroundColor: '#eff6ff',
+    backgroundColor: THEME.surfaceAlt,
     borderWidth: 1,
-    borderColor: '#bfdbfe',
-    paddingVertical: 8,
-    borderRadius: 8,
+    borderColor: THEME.border,
+    borderRadius: RADIUS.md,
+    paddingVertical: 10,
+    paddingHorizontal: 10,
   },
   catalogBtnText: {
-    color: '#2874f0',
+    fontSize: 12.5,
     fontWeight: '700',
-    fontSize: 12,
+    color: THEME.ink,
   },
   chatActionBtn: {
-    flex: 1,
+    flex: 0.9,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    backgroundColor: '#2874f0',
-    paddingVertical: 8,
-    borderRadius: 8,
+    backgroundColor: THEME.ink,
+    borderRadius: RADIUS.md,
+    paddingVertical: 10,
+    paddingHorizontal: 10,
   },
   chatActionBtnText: {
-    color: '#ffffff',
+    fontSize: 12.5,
     fontWeight: '700',
-    fontSize: 12,
+    color: '#ffffff',
   },
   callActionBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 8,
-    backgroundColor: '#f0fdf4',
-    borderWidth: 1,
-    borderColor: '#bbf7d0',
+    width: 40,
+    height: 40,
+    borderRadius: RADIUS.md,
+    backgroundColor: THEME.emeraldSoft,
     alignItems: 'center',
     justifyContent: 'center',
   },
-
-  // Radar Screen Styles
-  radarScreenContainer: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#0a0f1d',
-    padding: 16,
-  },
-  radarCircleWrapper: {
-    width: 300,
-    height: 300,
-    borderRadius: 150,
-    alignItems: 'center',
-    justifyContent: 'center',
-    position: 'relative',
-  },
-  radarRing3: {
-    position: 'absolute',
-    width: 290,
-    height: 290,
-    borderRadius: 145,
-    borderWidth: 1,
-    borderColor: '#1e3a8a',
-  },
-  radarRing2: {
-    position: 'absolute',
-    width: 200,
-    height: 200,
-    borderRadius: 100,
-    borderWidth: 1,
-    borderColor: '#2563eb',
-    opacity: 0.6,
-  },
-  radarRing1: {
-    position: 'absolute',
-    width: 100,
-    height: 100,
-    borderRadius: 50,
-    borderWidth: 1,
-    borderColor: '#3b82f6',
-    opacity: 0.8,
-  },
-  radarSweepLine: {
-    position: 'absolute',
-    width: 145,
-    height: 2,
-    backgroundColor: '#00ffcc',
-    top: 149,
-    left: 150,
-    transformOrigin: '0% 50%',
-    shadowColor: '#00ffcc',
-    shadowOpacity: 0.9,
-    shadowRadius: 6,
-  },
-  userCenterDot: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: '#2874f0',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 2,
-    borderColor: '#ffffff',
-    zIndex: 10,
-  },
-  userPulse: {
-    position: 'absolute',
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: '#38bdf8',
-  },
-  radarBlip: {
-    position: 'absolute',
-    alignItems: 'center',
-    zIndex: 5,
-  },
-  blipIcon: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: '#fb641b',
-    borderWidth: 2,
-    borderColor: '#ffffff',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  blipText: {
-    color: '#ffffff',
-    fontSize: 9,
-    fontWeight: '800',
-    backgroundColor: 'rgba(0,0,0,0.7)',
-    paddingHorizontal: 4,
-    paddingVertical: 1,
-    borderRadius: 4,
-    marginTop: 2,
-  },
-  radarFooterNote: {
-    color: '#94a3b8',
-    fontSize: 12,
-    textAlign: 'center',
-    marginTop: 20,
-    paddingHorizontal: 20,
-  },
-
-  // Modal Styles
   modalSafe: {
     flex: 1,
-    backgroundColor: '#ffffff',
+    backgroundColor: THEME.bg,
   },
   modalHeader: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
+    justifyContent: 'space-between',
+    padding: 16,
+    backgroundColor: THEME.card,
     borderBottomWidth: 1,
-    borderBottomColor: '#e2e8f0',
+    borderBottomColor: THEME.border,
   },
   modalStoreName: {
-    fontSize: 17,
-    fontWeight: '800',
-    color: '#0f172a',
+    fontFamily: THEME.displayFont,
+    fontSize: 20,
+    fontWeight: '700',
+    color: THEME.ink,
   },
   modalCategory: {
-    fontSize: 12,
-    color: '#64748b',
+    fontSize: 12.5,
+    color: THEME.muted,
+    marginTop: 2,
   },
   closeModalBtn: {
-    padding: 6,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: THEME.surfaceAlt,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   modalBody: {
     padding: 16,
   },
   modalBannerCard: {
-    backgroundColor: '#eff6ff',
-    borderRadius: 10,
-    padding: 12,
-    marginBottom: 16,
+    backgroundColor: THEME.card,
+    borderRadius: RADIUS.lg,
+    padding: 14,
     borderWidth: 1,
-    borderColor: '#bfdbfe',
+    borderColor: THEME.border,
+    marginBottom: 16,
   },
   modalAddress: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#1e3a8a',
+    fontSize: 13.5,
+    fontWeight: '600',
+    color: THEME.ink,
   },
   modalDist: {
     fontSize: 12,
-    color: '#3b82f6',
-    marginTop: 2,
+    color: THEME.muted,
+    marginTop: 4,
   },
   modalContactRow: {
     flexDirection: 'row',
-    gap: 8,
-    marginTop: 10,
+    gap: 10,
+    marginTop: 12,
   },
   modalCallBtn: {
     flex: 1,
     flexDirection: 'row',
-    backgroundColor: '#16a34a',
-    paddingVertical: 8,
-    borderRadius: 6,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
+    backgroundColor: THEME.emerald,
+    paddingVertical: 10,
+    borderRadius: RADIUS.md,
   },
   modalChatBtn: {
     flex: 1,
     flexDirection: 'row',
-    backgroundColor: '#2874f0',
-    paddingVertical: 8,
-    borderRadius: 6,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
+    backgroundColor: THEME.crimson,
+    paddingVertical: 10,
+    borderRadius: RADIUS.md,
   },
   modalBtnText: {
     color: '#ffffff',
-    fontSize: 12,
     fontWeight: '700',
+    fontSize: 12.5,
   },
   catalogSectionTitle: {
-    fontSize: 12,
-    fontWeight: '900',
-    color: '#475569',
-    letterSpacing: 0.5,
-    marginBottom: 12,
+    fontSize: 11,
+    fontWeight: '800',
+    color: THEME.muted,
+    letterSpacing: 0.7,
+    marginBottom: 10,
   },
   catalogItemCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#f8fafc',
-    borderRadius: 8,
-    padding: 12,
-    marginBottom: 10,
+    backgroundColor: THEME.card,
+    padding: 14,
+    borderRadius: RADIUS.lg,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: THEME.border,
+    marginBottom: 10,
+    gap: 10,
   },
   catalogBadgeRow: {
     flexDirection: 'row',
@@ -1479,141 +1805,137 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   catalogTypeBadge: {
-    fontSize: 9,
+    fontSize: 10,
     fontWeight: '800',
-    color: '#2874f0',
-    backgroundColor: '#dbeafe',
-    paddingHorizontal: 4,
-    paddingVertical: 1,
-    borderRadius: 4,
+    color: THEME.ink,
+    backgroundColor: THEME.amberSoft,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
   },
   catalogStockBadge: {
-    fontSize: 9,
-    fontWeight: '800',
-    color: '#16a34a',
-    backgroundColor: '#dcfce7',
-    paddingHorizontal: 4,
-    paddingVertical: 1,
-    borderRadius: 4,
+    fontSize: 10,
+    fontWeight: '700',
+    color: THEME.emerald,
   },
   catalogItemTitle: {
-    fontSize: 14,
+    fontFamily: THEME.displayFont,
+    fontSize: 16,
     fontWeight: '700',
-    color: '#1e293b',
+    color: THEME.ink,
   },
   catalogItemDesc: {
-    fontSize: 11,
-    color: '#64748b',
+    fontSize: 12,
+    color: THEME.muted,
     marginTop: 2,
   },
   priceRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'baseline',
     gap: 6,
-    marginTop: 4,
+    marginTop: 5,
   },
   catalogItemPrice: {
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '800',
-    color: '#0f172a',
+    color: THEME.crimson,
   },
   catalogItemMrp: {
-    fontSize: 11,
-    color: '#94a3b8',
+    fontSize: 12,
+    color: THEME.mutedLight,
     textDecorationLine: 'line-through',
   },
   catalogItemUnit: {
-    fontSize: 11,
-    color: '#64748b',
+    fontSize: 11.5,
+    color: THEME.muted,
   },
   orderEnquireBtn: {
-    backgroundColor: '#2874f0',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 6,
+    backgroundColor: THEME.crimson,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: RADIUS.md,
   },
   orderEnquireText: {
     color: '#ffffff',
-    fontSize: 11,
-    fontWeight: '800',
+    fontSize: 12,
+    fontWeight: '700',
   },
-
-  // Enquiry Modal
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.6)',
+    backgroundColor: 'rgba(26,25,24,0.52)',
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 16,
+    padding: 18,
   },
   enquiryCardModal: {
-    backgroundColor: '#ffffff',
-    borderRadius: 12,
-    padding: 16,
     width: '100%',
-    maxWidth: 400,
+    backgroundColor: THEME.card,
+    borderRadius: RADIUS.xl,
+    padding: 20,
+    borderWidth: 1,
+    borderColor: THEME.border,
   },
   enquiryModalHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 8,
+    gap: 10,
+    marginBottom: 10,
   },
   enquiryModalIcon: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: '#2874f0',
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: THEME.ink,
     alignItems: 'center',
     justifyContent: 'center',
   },
   enquiryModalTitle: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: '#0f172a',
+    fontFamily: THEME.displayFont,
+    fontSize: 19,
+    fontWeight: '700',
+    color: THEME.ink,
+    flex: 1,
   },
   enquiryModalSub: {
-    fontSize: 12,
-    color: '#64748b',
-    marginBottom: 12,
-    lineHeight: 16,
+    fontSize: 13,
+    color: THEME.muted,
+    lineHeight: 19,
+    marginBottom: 14,
   },
   enquiryInput: {
+    backgroundColor: THEME.bg,
+    borderRadius: RADIUS.md,
     borderWidth: 1,
-    borderColor: '#cbd5e1',
-    borderRadius: 8,
-    padding: 10,
-    fontSize: 13,
-    color: '#0f172a',
-    height: 90,
+    borderColor: THEME.border,
+    padding: 12,
+    minHeight: 96,
     textAlignVertical: 'top',
-    marginBottom: 12,
+    fontSize: 14,
+    color: THEME.ink,
+    marginBottom: 14,
   },
   broadcastBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    backgroundColor: '#2874f0',
-    paddingVertical: 12,
-    borderRadius: 8,
+    backgroundColor: THEME.crimson,
+    borderRadius: RADIUS.md,
+    paddingVertical: 13,
   },
   broadcastBtnText: {
     color: '#ffffff',
-    fontSize: 13,
-    fontWeight: '800',
+    fontSize: 14,
+    fontWeight: '700',
   },
-
-  // Live Socket Chat
   chatHeader: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
+    justifyContent: 'space-between',
+    padding: 14,
+    backgroundColor: THEME.card,
     borderBottomWidth: 1,
-    borderBottomColor: '#e2e8f0',
-    backgroundColor: '#f8fafc',
+    borderBottomColor: THEME.border,
   },
   chatHeaderInfo: {
     flexDirection: 'row',
@@ -1621,102 +1943,103 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   chatAvatar: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: '#2874f0',
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: THEME.ink,
     alignItems: 'center',
     justifyContent: 'center',
   },
   chatTitle: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: '#0f172a',
+    fontFamily: THEME.displayFont,
+    fontSize: 16,
+    fontWeight: '700',
+    color: THEME.ink,
   },
   chatOnlineText: {
-    fontSize: 10,
-    color: '#16a34a',
-    fontWeight: '700',
+    fontSize: 11,
+    color: THEME.emerald,
+    fontWeight: '600',
   },
   chatBody: {
     flex: 1,
     padding: 14,
-    backgroundColor: '#f1f5f9',
   },
   chatBubble: {
-    padding: 10,
-    borderRadius: 10,
-    marginBottom: 8,
-    maxWidth: '80%',
+    padding: 12,
+    borderRadius: RADIUS.lg,
+    marginBottom: 10,
+    maxWidth: '82%',
   },
   chatBubbleUser: {
+    backgroundColor: THEME.ink,
     alignSelf: 'flex-end',
-    backgroundColor: '#2874f0',
   },
   chatBubbleStore: {
+    backgroundColor: THEME.card,
     alignSelf: 'flex-start',
-    backgroundColor: '#ffffff',
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: THEME.border,
   },
   chatBubbleText: {
-    fontSize: 13,
-    lineHeight: 18,
+    fontSize: 13.5,
   },
   chatTextUser: {
     color: '#ffffff',
   },
   chatTextStore: {
-    color: '#0f172a',
+    color: THEME.ink,
   },
   chatTime: {
-    fontSize: 9,
-    color: '#94a3b8',
+    fontSize: 10,
+    color: THEME.mutedLight,
     marginTop: 4,
     alignSelf: 'flex-end',
   },
   chatQuickChips: {
     flexDirection: 'row',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    gap: 6,
-    backgroundColor: '#ffffff',
-    borderTopWidth: 1,
-    borderTopColor: '#e2e8f0',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
   },
   quickPrompt: {
-    backgroundColor: '#eff6ff',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 12,
+    backgroundColor: THEME.surfaceAlt,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 99,
+    borderWidth: 1,
+    borderColor: THEME.border,
   },
   quickPromptText: {
-    fontSize: 10,
-    color: '#2874f0',
+    fontSize: 12,
+    color: THEME.ink,
     fontWeight: '600',
   },
   chatInputRow: {
     flexDirection: 'row',
-    padding: 10,
-    backgroundColor: '#ffffff',
-    gap: 8,
     alignItems: 'center',
+    padding: 12,
+    backgroundColor: THEME.card,
+    borderTopWidth: 1,
+    borderTopColor: THEME.border,
+    gap: 8,
   },
   chatInput: {
     flex: 1,
+    backgroundColor: THEME.bg,
+    borderRadius: RADIUS.md,
     borderWidth: 1,
-    borderColor: '#cbd5e1',
-    borderRadius: 20,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    fontSize: 13,
-    color: '#0f172a',
+    borderColor: THEME.border,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    color: THEME.ink,
+    fontSize: 14,
   },
   sendBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: '#2874f0',
+    width: 42,
+    height: 42,
+    borderRadius: RADIUS.md,
+    backgroundColor: THEME.crimson,
     alignItems: 'center',
     justifyContent: 'center',
   },

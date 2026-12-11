@@ -1,0 +1,5 @@
+- localsetu in intigration map and also ui look like 1 images.
+- profile page and payment managment page ui like 2 imag.e 
+- login and signup page and other all page theme like 3 image and font also use same as image and page navigatore same as image bottom in show same as image 3 
+- shop products show like 4 image ui 
+- both app in theeme same as color font and all thikns

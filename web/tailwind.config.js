@@ -7,6 +7,11 @@ module.exports = {
   ],
   theme: {
     extend: {
+      fontFamily: {
+        sans: ['var(--font-nunito)', 'Nunito', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
+        serif: ['var(--font-nunito)', 'Nunito', 'sans-serif'],
+        display: ['var(--font-nunito)', 'Nunito', 'sans-serif'],
+      },
       colors: {
         fk: {
           blue: '#2874f0',

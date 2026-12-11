@@ -13,9 +13,16 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const body = await request.json();
-    const { userId, plan, transaction_ref } = body || {};
+    const { userId, action = 'activate', plan, transaction_ref, reason } = body || {};
     if (!userId) {
       return NextResponse.json({ success: false, error: 'userId is required' }, { status: 400 });
+    }
+    if (action === 'deactivate') {
+      return forwardToBackend(`/auth/admin/subscriptions/${encodeURIComponent(userId)}/deactivate`, {
+        method: 'POST',
+        body: { reason },
+        request,
+      });
     }
     return forwardToBackend(`/auth/admin/subscriptions/${encodeURIComponent(userId)}/activate`, {
       method: 'POST',

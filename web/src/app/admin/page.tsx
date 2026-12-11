@@ -11,7 +11,6 @@ import {
   Activity,
   CheckCircle,
   XCircle,
-  AlertTriangle,
   Send,
   Radio,
   Search,
@@ -39,6 +38,12 @@ import {
   Route,
   ChevronRight,
   BarChart3,
+  Users,
+  MessageSquare,
+  UserX,
+  UserCheck,
+  Ban,
+  Mail,
 } from 'lucide-react';
 
 interface RealStore {
@@ -64,7 +69,39 @@ interface RealStore {
   products?: any[];
 }
 
-type AdminSection = 'overview' | 'stores' | 'subscriptions' | 'payment_logs' | 'broadcast';
+interface PlatformUser {
+  id: string;
+  full_name: string;
+  email: string;
+  phone: string;
+  role: 'customer' | 'dukandar' | 'superadmin' | string;
+  avatar_url?: string | null;
+  is_active: boolean;
+  deactivated_at?: string | null;
+  deactivation_reason?: string | null;
+  created_at?: string | null;
+  store_id?: string | null;
+  store_name?: string | null;
+  store_category?: string | null;
+  is_live_open?: boolean | null;
+  subscription_status?: string | null;
+  plan_name?: string | null;
+}
+
+interface AdminMessageItem {
+  id: string;
+  recipient_id: string;
+  recipient_role: string;
+  recipient_name: string;
+  recipient_email?: string;
+  store_name?: string | null;
+  subject: string;
+  message: string;
+  is_read?: boolean;
+  created_at: string;
+}
+
+type AdminSection = 'overview' | 'stores' | 'users' | 'subscriptions' | 'payment_logs' | 'messages';
 
 export default function SuperadminPortal() {
   const { profile, role, loading: authLoading, signOut } = useAuth();
@@ -73,15 +110,21 @@ export default function SuperadminPortal() {
   const [authorized, setAuthorized] = useState(false);
   const [checkingAuth, setCheckingAuth] = useState(true);
 
-  // Dashboard Layout State
   const [activeSection, setActiveSection] = useState<AdminSection>('overview');
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
-  // Store data state
+  // Stores CRUD state
   const [stores, setStores] = useState<RealStore[]>([]);
   const [loadingStores, setLoadingStores] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedFilter, setSelectedFilter] = useState<'all' | 'pending' | 'verified' | 'rejected'>('all');
+
+  // Users Account Control state
+  const [users, setUsers] = useState<PlatformUser[]>([]);
+  const [loadingUsers, setLoadingUsers] = useState(true);
+  const [userRoleFilter, setUserRoleFilter] = useState<'all' | 'customer' | 'dukandar' | 'deactivated'>('all');
+  const [userSearch, setUserSearch] = useState('');
+  const [updatingUserId, setUpdatingUserId] = useState<string | null>(null);
 
   // Subscriptions & Razorpay Payment Logs state
   const [subscriptions, setSubscriptions] = useState<any[]>([]);
@@ -92,12 +135,26 @@ export default function SuperadminPortal() {
   const [razorpayMode, setRazorpayMode] = useState<string>('sandbox');
   const [logFilter, setLogFilter] = useState<'all' | 'success' | 'created' | 'failed'>('all');
 
-  // Broadcast
-  const [broadcastMessage, setBroadcastMessage] = useState('');
-  const [broadcastTarget, setBroadcastTarget] = useState<'all' | 'merchants' | 'customers'>('all');
-  const [broadcastSuccess, setBroadcastSuccess] = useState(false);
+  // Personal Messaging + Broadcast state
+  const [adminMessages, setAdminMessages] = useState<AdminMessageItem[]>([]);
+  const [loadingMessages, setLoadingMessages] = useState(true);
+  const [msgMode, setMsgMode] = useState<'individual' | 'group'>('individual');
+  const [recipientFilter, setRecipientFilter] = useState<'all' | 'customer' | 'dukandar'>('all');
+  const [selectedRecipientId, setSelectedRecipientId] = useState<string>('');
+  const [targetGroup, setTargetGroup] = useState<'all' | 'customers' | 'dukandar'>('all');
+  const [msgSubject, setMsgSubject] = useState('Official Notice from LocalSetu Admin');
+  const [msgBody, setMsgBody] = useState('');
+  const [sendingMsg, setSendingMsg] = useState(false);
 
-  // Modals for CRUD
+  // Reason Modal (Account Deactivation or Plan Deactivation)
+  const [deactivateTarget, setDeactivateTarget] = useState<{
+    kind: 'account' | 'plan';
+    userId: string;
+    label: string;
+  } | null>(null);
+  const [deactivateReason, setDeactivateReason] = useState('');
+
+  // Store CRUD Modals
   const [showAddModal, setShowAddModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [currentEditStore, setCurrentEditStore] = useState<RealStore | null>(null);
@@ -105,7 +162,6 @@ export default function SuperadminPortal() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [actionNotice, setActionNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
-  // New store form data
   const [newStore, setNewStore] = useState({
     store_name: '',
     category: 'Grocery & Kirana',
@@ -119,9 +175,7 @@ export default function SuperadminPortal() {
   });
 
   useEffect(() => {
-    const safetyTimer = setTimeout(() => {
-      setCheckingAuth(false);
-    }, 2000);
+    const safetyTimer = setTimeout(() => setCheckingAuth(false), 2000);
     return () => clearTimeout(safetyTimer);
   }, []);
 
@@ -129,16 +183,13 @@ export default function SuperadminPortal() {
     if (authLoading) return;
 
     let isSuper = role === 'superadmin' || profile?.role === 'superadmin';
-
     if (!isSuper && typeof window !== 'undefined') {
       const adminToken = localStorage.getItem('dukan_admin_token');
       const savedUserStr = localStorage.getItem('dukan_auth_user');
       if (adminToken && savedUserStr) {
         try {
           const parsed = JSON.parse(savedUserStr);
-          if (parsed.role === 'superadmin') {
-            isSuper = true;
-          }
+          if (parsed.role === 'superadmin') isSuper = true;
         } catch {}
       }
     }
@@ -154,13 +205,52 @@ export default function SuperadminPortal() {
     }
   }, [authLoading, role, profile, router]);
 
-  const refreshAllData = () => {
-    fetchStores();
-    fetchSubscriptions();
-    fetchPaymentLogs();
+  const showToast = (type: 'success' | 'error', message: string) => {
+    setActionNotice({ type, message });
+    setTimeout(() => setActionNotice(null), 4200);
   };
 
-  // Read: Fetch Partner Subscriptions
+  const refreshAllData = () => {
+    fetchStores();
+    fetchUsers();
+    fetchSubscriptions();
+    fetchPaymentLogs();
+    fetchAdminMessages();
+  };
+
+  const fetchStores = async () => {
+    setLoadingStores(true);
+    try {
+      const res = await fetch('/api/stores', { cache: 'no-store', headers: getAuthHeaders() });
+      const data = await res.json();
+      if (data.success && Array.isArray(data.stores)) {
+        setStores(data.stores);
+      }
+    } catch {
+      showToast('error', 'Failed to connect to stores database.');
+    } finally {
+      setLoadingStores(false);
+    }
+  };
+
+  const fetchUsers = async () => {
+    setLoadingUsers(true);
+    try {
+      const res = await fetch('/api/admin/users', { cache: 'no-store', headers: getAuthHeaders() });
+      const data = await res.json();
+      if (data.success && Array.isArray(data.users)) {
+        setUsers(data.users);
+        if (!selectedRecipientId && data.users.length > 0) {
+          setSelectedRecipientId(String(data.users[0].id));
+        }
+      }
+    } catch {
+      // Non-fatal
+    } finally {
+      setLoadingUsers(false);
+    }
+  };
+
   const fetchSubscriptions = async () => {
     setLoadingSubs(true);
     try {
@@ -170,14 +260,12 @@ export default function SuperadminPortal() {
         setSubscriptions(data.subscriptions);
         if (data.razorpay_mode) setRazorpayMode(data.razorpay_mode);
       }
-    } catch (err) {
-      console.error('Failed to fetch subscriptions:', err);
+    } catch {
     } finally {
       setLoadingSubs(false);
     }
   };
 
-  // Read: Fetch Razorpay & Subscription Payment Logs from Cloud SQL + Firestore
   const fetchPaymentLogs = async () => {
     setLoadingLogs(true);
     try {
@@ -187,14 +275,51 @@ export default function SuperadminPortal() {
         setPaymentLogs(data.logs);
         if (data.razorpay_mode) setRazorpayMode(data.razorpay_mode);
       }
-    } catch (err) {
-      console.error('Failed to fetch payment logs:', err);
+    } catch {
     } finally {
       setLoadingLogs(false);
     }
   };
 
-  // Manual Admin Activation for Partner Paid Plan (Monthly ₹99 / Yearly ₹1,188)
+  const fetchAdminMessages = async () => {
+    setLoadingMessages(true);
+    try {
+      const res = await fetch('/api/admin/messages', { cache: 'no-store', headers: getAuthHeaders() });
+      const data = await res.json();
+      if (data.success && Array.isArray(data.messages)) {
+        setAdminMessages(data.messages);
+      }
+    } catch {
+    } finally {
+      setLoadingMessages(false);
+    }
+  };
+
+  // Account Deactivate / Reactivate
+  const handleToggleUserAccount = async (userId: string, action: 'activate' | 'deactivate', reason?: string) => {
+    setUpdatingUserId(userId);
+    try {
+      const res = await fetch('/api/admin/users', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ userId, action, reason }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        showToast('success', data.message || `Account ${action}d successfully`);
+        fetchUsers();
+        fetchStores();
+      } else {
+        showToast('error', data.error || `Could not ${action} user account`);
+      }
+    } catch (err: any) {
+      showToast('error', err.message || 'Account update failed');
+    } finally {
+      setUpdatingUserId(null);
+    }
+  };
+
+  // Manual Admin Activation for Subscription Plan
   const handleManualActivatePlan = async (sub: any, planOverride?: 'monthly' | 'yearly') => {
     const uid = String(sub.user_id || sub.id);
     const chosenPlan = planOverride || (sub.plan === 'yearly' ? 'yearly' : 'monthly');
@@ -205,6 +330,7 @@ export default function SuperadminPortal() {
         headers: getAuthHeaders(),
         body: JSON.stringify({
           userId: uid,
+          action: 'activate',
           plan: chosenPlan,
           transaction_ref: sub.transaction_ref,
         }),
@@ -214,6 +340,7 @@ export default function SuperadminPortal() {
         showToast('success', data.message || 'Partner plan manually activated!');
         fetchSubscriptions();
         fetchPaymentLogs();
+        fetchUsers();
       } else {
         showToast('error', data.error || 'Could not activate subscription');
       }
@@ -224,29 +351,101 @@ export default function SuperadminPortal() {
     }
   };
 
-  // Read: Fetch real stores from API
-  const fetchStores = async () => {
-    setLoadingStores(true);
+  // Deactivate Partner Subscription Plan
+  const handleDeactivatePlan = async (userId: string, reason?: string) => {
+    setActivatingUserId(userId);
     try {
-      const res = await fetch('/api/stores', { cache: 'no-store', headers: getAuthHeaders() });
+      const res = await fetch('/api/admin/subscriptions', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          userId,
+          action: 'deactivate',
+          reason: reason || 'Subscription plan deactivated by Superadmin',
+        }),
+      });
       const data = await res.json();
-      if (data.success && Array.isArray(data.stores)) {
-        setStores(data.stores);
+      if (res.ok && data.success) {
+        showToast('success', data.message || 'Subscription plan deactivated.');
+        fetchSubscriptions();
+        fetchPaymentLogs();
+        fetchStores();
+        fetchUsers();
+      } else {
+        showToast('error', data.error || 'Failed to deactivate subscription');
       }
-    } catch (err) {
-      console.error('Failed to fetch stores:', err);
-      setActionNotice({ type: 'error', message: 'Failed to connect to stores database.' });
+    } catch (err: any) {
+      showToast('error', err.message || 'Plan deactivation failed');
     } finally {
-      setLoadingStores(false);
+      setActivatingUserId(null);
     }
   };
 
-  const showToast = (type: 'success' | 'error', message: string) => {
-    setActionNotice({ type, message });
-    setTimeout(() => setActionNotice(null), 4000);
+  const handleConfirmDeactivateModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!deactivateTarget) return;
+    const { kind, userId } = deactivateTarget;
+    const reason = deactivateReason.trim();
+    setDeactivateTarget(null);
+    setDeactivateReason('');
+    if (kind === 'account') {
+      await handleToggleUserAccount(userId, 'deactivate', reason || 'Suspended by Platform Superadmin');
+    } else {
+      await handleDeactivatePlan(userId, reason || 'Plan suspended by Platform Superadmin');
+    }
   };
 
-  // Update: One-click KYC status update (verify / reject / pending)
+  // Personal Direct Message from Admin to Client or Shopkeeper
+  const handleSendPersonalMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!msgBody.trim()) {
+      showToast('error', 'Please enter your message text.');
+      return;
+    }
+    if (msgMode === 'individual' && !selectedRecipientId) {
+      showToast('error', 'Please select a recipient Customer or Shopkeeper.');
+      return;
+    }
+
+    setSendingMsg(true);
+    try {
+      const payload =
+        msgMode === 'individual'
+          ? { recipientId: selectedRecipientId, subject: msgSubject.trim(), message: msgBody.trim() }
+          : { targetGroup, subject: msgSubject.trim(), message: msgBody.trim() };
+
+      const res = await fetch('/api/admin/messages', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        showToast('success', data.message || 'Personal message sent successfully!');
+        setMsgBody('');
+        fetchAdminMessages();
+      } else {
+        showToast('error', data.error || 'Failed to deliver personal message');
+      }
+    } catch (err: any) {
+      showToast('error', err.message || 'Failed to send message');
+    } finally {
+      setSendingMsg(false);
+    }
+  };
+
+  const jumpToMessageUser = (u: { id: string; role?: string }) => {
+    setMsgMode('individual');
+    if (u.role === 'customer' || u.role === 'dukandar') {
+      setRecipientFilter(u.role);
+    } else {
+      setRecipientFilter('all');
+    }
+    setSelectedRecipientId(String(u.id));
+    setActiveSection('messages');
+  };
+
+  // Store CRUD Handlers
   const handleUpdateStatus = async (store: RealStore, newStatus: 'verified' | 'rejected' | 'pending') => {
     try {
       const res = await fetch('/api/store', {
@@ -258,12 +457,9 @@ export default function SuperadminPortal() {
           is_verified: newStatus === 'verified',
         }),
       });
-
       const data = await res.json();
       if (res.ok && data.success) {
-        setStores((prev) =>
-          prev.map((s) => (s.id === store.id ? { ...s, verification_status: newStatus } : s))
-        );
+        setStores((prev) => prev.map((s) => (s.id === store.id ? { ...s, verification_status: newStatus } : s)));
         showToast('success', `Store "${store.store_name}" marked as ${newStatus.toUpperCase()}`);
       } else {
         showToast('error', data.error || 'Failed to update store status');
@@ -273,7 +469,6 @@ export default function SuperadminPortal() {
     }
   };
 
-  // Create: Add Store
   const handleCreateStore = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newStore.store_name.trim() || !newStore.address_line.trim()) {
@@ -330,7 +525,6 @@ export default function SuperadminPortal() {
     }
   };
 
-  // Update: Edit Store Details
   const handleSaveEditStore = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentEditStore) return;
@@ -373,10 +567,8 @@ export default function SuperadminPortal() {
     }
   };
 
-  // Delete: Remove Store
   const handleDeleteStore = async () => {
     if (!storeToDelete) return;
-
     setIsSubmitting(true);
     try {
       const res = await fetch(`/api/store?id=${encodeURIComponent(storeToDelete.id)}`, {
@@ -398,24 +590,12 @@ export default function SuperadminPortal() {
     }
   };
 
-  // Broadcast announcement
-  const handleSendBroadcast = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!broadcastMessage.trim()) return;
-    setBroadcastSuccess(true);
-    showToast('success', `Broadcast queued for ${broadcastTarget.toUpperCase()} audience!`);
-    setTimeout(() => {
-      setBroadcastMessage('');
-      setBroadcastSuccess(false);
-    }, 3000);
-  };
-
   if (checkingAuth) {
     return (
-      <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center text-slate-400 gap-3">
-        <div className="w-8 h-8 border-2 border-purple-500 border-t-transparent rounded-full animate-spin" />
-        <p className="text-xs font-semibold tracking-wider uppercase text-purple-400">
-          Verifying Superadmin Credentials...
+      <div className="min-h-screen bg-[#FAF9F6] flex flex-col items-center justify-center text-[#6B6760] gap-3">
+        <div className="w-8 h-8 border-2 border-[#8B1E24] border-t-transparent rounded-full animate-spin" />
+        <p className="text-xs font-bold tracking-[0.18em] uppercase text-[#8B1E24]">
+          Verifying Superadmin Credentials
         </p>
       </div>
     );
@@ -423,23 +603,23 @@ export default function SuperadminPortal() {
 
   if (!authorized) {
     return (
-      <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-6 text-center">
-        <div className="max-w-md w-full bg-slate-900 border border-purple-500/30 rounded-2xl p-8 space-y-4 shadow-2xl">
-          <div className="w-12 h-12 bg-purple-500/10 text-purple-400 rounded-xl flex items-center justify-center mx-auto">
+      <div className="min-h-screen bg-[#FAF9F6] flex flex-col items-center justify-center p-6 text-center">
+        <div className="max-w-md w-full bg-white border border-[#E6E2D8] rounded-2xl p-8 space-y-4 shadow-sm">
+          <div className="w-12 h-12 bg-[#FDF1EF] text-[#8B1E24] rounded-xl flex items-center justify-center mx-auto border border-[#F3D2CE]">
             <ShieldCheck className="w-6 h-6" />
           </div>
-          <h2 className="text-xl font-black text-white">Superadmin Access Required</h2>
-          <p className="text-xs text-slate-400">
-            You must be signed in with a Superadmin account to view the platform governance console.
+          <h2 className="font-serif text-2xl font-bold text-[#1A1918]">Superadmin Access Required</h2>
+          <p className="text-xs text-[#6B6760]">
+            Sign in with authorized Superadmin credentials to access platform governance.
           </p>
           <div className="pt-2 space-y-2">
             <Link
               href="/superadmin-login"
-              className="block w-full py-2.5 px-4 bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs rounded-lg transition-colors"
+              className="block w-full py-2.5 px-4 bg-[#1A1918] hover:bg-[#8B1E24] text-white font-semibold text-xs rounded-xl transition-colors"
             >
               Sign In to Superadmin
             </Link>
-            <Link href="/explore" className="block w-full py-2 text-xs text-slate-400 hover:text-white">
+            <Link href="/explore" className="block w-full py-2 text-xs text-[#6B6760] hover:text-[#1A1918]">
               Return to Marketplace →
             </Link>
           </div>
@@ -452,6 +632,10 @@ export default function SuperadminPortal() {
   const pendingCount = stores.filter((s) => s.verification_status === 'pending').length;
   const rejectedCount = stores.filter((s) => s.verification_status === 'rejected').length;
   const liveOpenCount = stores.filter((s) => s.is_live_open).length;
+  const customerUsersCount = users.filter((u) => u.role === 'customer').length;
+  const partnerUsersCount = users.filter((u) => u.role === 'dukandar').length;
+  const deactivatedUsersCount = users.filter((u) => u.is_active === false).length;
+
   const activePaidSubs = subscriptions.filter((s) => s.status === 'active');
   const pendingSubs = subscriptions.filter(
     (s) => s.payment_status === 'paid_pending_admin' || s.status === 'pending_activation'
@@ -477,6 +661,27 @@ export default function SuperadminPortal() {
     return matchesFilter && matchesSearch;
   });
 
+  const filteredUsers = users.filter((u) => {
+    const matchesRole =
+      userRoleFilter === 'all'
+        ? true
+        : userRoleFilter === 'deactivated'
+        ? u.is_active === false
+        : u.role === userRoleFilter;
+    const q = userSearch.toLowerCase().trim();
+    const matchesQ =
+      !q ||
+      u.full_name?.toLowerCase().includes(q) ||
+      u.email?.toLowerCase().includes(q) ||
+      u.phone?.includes(q) ||
+      (u.store_name || '').toLowerCase().includes(q);
+    return matchesRole && matchesQ;
+  });
+
+  const selectableRecipients = users.filter((u) =>
+    recipientFilter === 'all' ? true : u.role === recipientFilter
+  );
+
   const dashboardNavItems: Array<{
     id: AdminSection;
     label: string;
@@ -484,29 +689,48 @@ export default function SuperadminPortal() {
     badge?: string | number;
     badgeTone?: string;
   }> = [
-    { id: 'overview', label: 'Dashboard Overview', icon: LayoutDashboard },
+    { id: 'overview', label: 'Executive Overview', icon: LayoutDashboard },
     {
       id: 'stores',
-      label: 'Stores (CRUD)',
+      label: 'Stores Ledger (CRUD)',
       icon: Store,
       badge: stores.length,
-      badgeTone: 'bg-purple-500/20 text-purple-300',
+      badgeTone: 'bg-[#F4F1EA] text-[#1A1918] border border-[#E4DFD4]',
+    },
+    {
+      id: 'users',
+      label: 'Accounts & Deactivation',
+      icon: Users,
+      badge: deactivatedUsersCount > 0 ? `${deactivatedUsersCount} off` : users.length,
+      badgeTone:
+        deactivatedUsersCount > 0
+          ? 'bg-[#FEF2F2] text-[#991B1B] border border-[#FECACA]'
+          : 'bg-[#F4F1EA] text-[#1A1918] border border-[#E4DFD4]',
     },
     {
       id: 'subscriptions',
-      label: 'Partner Subscriptions',
+      label: 'Subscriptions & Plans',
       icon: Crown,
       badge: pendingSubs.length > 0 ? `${pendingSubs.length} pending` : subscriptions.length,
-      badgeTone: pendingSubs.length > 0 ? 'bg-amber-500/20 text-amber-300' : 'bg-emerald-500/20 text-emerald-300',
+      badgeTone:
+        pendingSubs.length > 0
+          ? 'bg-[#FEF8E6] text-[#92400E] border border-[#FDE68A]'
+          : 'bg-[#ECFDF5] text-[#065F46] border border-[#A7F3D0]',
     },
     {
       id: 'payment_logs',
-      label: 'Razorpay Payment Logs',
+      label: 'Razorpay Audit Logs',
       icon: Receipt,
       badge: paymentLogs.length,
-      badgeTone: 'bg-blue-500/20 text-blue-300',
+      badgeTone: 'bg-[#F4F1EA] text-[#1A1918] border border-[#E4DFD4]',
     },
-    { id: 'broadcast', label: 'Broadcast Center', icon: Radio },
+    {
+      id: 'messages',
+      label: 'Personal Messaging',
+      icon: MessageSquare,
+      badge: adminMessages.length,
+      badgeTone: 'bg-[#FDF1EF] text-[#8B1E24] border border-[#F3D2CE]',
+    },
   ];
 
   const appPageRoutes = [
@@ -531,53 +755,57 @@ export default function SuperadminPortal() {
 
   const sectionTitles: Record<AdminSection, { title: string; subtitle: string }> = {
     overview: {
-      title: 'Platform Operations Dashboard',
-      subtitle: 'Live Firebase Cloud SQL analytics, store governance, Razorpay billing & route control',
+      title: 'Executive Operations Console',
+      subtitle: 'Classical white governance view — stores, accounts, subscriptions & personal messaging',
     },
     stores: {
-      title: 'Store Management Desk (CRUD)',
-      subtitle: 'Create, edit, approve KYC status, toggle live radar, or permanently delete stores',
+      title: 'Storefront Directory & CRUD',
+      subtitle: 'Create, inspect, verify KYC status, toggle live radar, or remove storefronts permanently',
+    },
+    users: {
+      title: 'Client & Shopkeeper Accounts',
+      subtitle: 'Manage customer & partner accounts — deactivate logins, reactivate access, or message directly',
     },
     subscriptions: {
-      title: 'Partner Subscriptions & Billing',
-      subtitle: '7-Day Free Trials, Monthly (₹99) & Annual (₹1,188) Razorpay plans with manual activation',
+      title: 'Partner Subscriptions & Plan Control',
+      subtitle: 'Activate Monthly (₹99) / Annual (₹1,188) plans OR deactivate active partner subscriptions',
     },
     payment_logs: {
-      title: 'Razorpay Payment Status & DB Logs',
-      subtitle: 'Audit every order_created, checkout_opened, verified capture, webhook & failure in Cloud SQL',
+      title: 'Razorpay Payment Ledger',
+      subtitle: 'Real-time Firebase Cloud SQL audit of orders, captures, admin overrides & failures',
     },
-    broadcast: {
-      title: 'Global Platform Broadcast',
-      subtitle: 'Send real-time platform announcements to partners and nearby shoppers',
+    messages: {
+      title: 'Personal Admin Dispatch & Broadcast',
+      subtitle: 'Send direct 1-on-1 messages to any Client (Customer) or Shopkeeper (Partner) in real time',
     },
   };
 
   const renderStoresSection = () => (
-    <section className="rounded-2xl bg-slate-900/70 border border-slate-800 overflow-hidden shadow-xl">
-      <div className="p-6 border-b border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-4">
+    <section className="rounded-2xl bg-white border border-[#E6E2D8] overflow-hidden shadow-xs">
+      <div className="p-5 sm:p-6 border-b border-[#EFECE4] flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-          <h2 className="text-lg font-bold text-white flex items-center gap-2">
-            <Store className="w-5 h-5 text-purple-400" />
-            <span>Store Management Desk (CRUD)</span>
-            <span className="px-2.5 py-0.5 text-xs rounded-full bg-purple-500/20 text-purple-300 font-bold border border-purple-500/30">
+          <h2 className="font-serif text-xl font-bold text-[#1A1918] flex items-center gap-2.5">
+            <Store className="w-5 h-5 text-[#8B1E24]" />
+            <span>Storefront Ledger (CRUD)</span>
+            <span className="px-2.5 py-0.5 font-sans text-xs rounded-full bg-[#F4F1EA] text-[#1A1918] font-bold border border-[#E4DFD4]">
               {filteredStores.length} Stores
             </span>
           </h2>
-          <p className="text-xs text-slate-400 mt-1">
-            Create new stores, edit metadata, verify KYC approvals, and permanently remove stores from Cloud SQL &amp; Firestore.
+          <p className="text-xs text-[#6B6760] mt-1">
+            Full store lifecycle management synced with Firebase Cloud SQL &amp; customer radar.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center bg-slate-950 rounded-xl p-1 border border-slate-800 text-xs font-semibold">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex items-center bg-[#FAF9F6] rounded-xl p-1 border border-[#E6E2D8] text-xs font-semibold">
             {(['all', 'pending', 'verified', 'rejected'] as const).map((tab) => (
               <button
                 key={tab}
                 onClick={() => setSelectedFilter(tab)}
                 className={`px-3 py-1.5 rounded-lg capitalize transition-colors cursor-pointer ${
                   selectedFilter === tab
-                    ? 'bg-purple-600 text-white shadow-sm'
-                    : 'text-slate-400 hover:text-white'
+                    ? 'bg-[#1A1918] text-white'
+                    : 'text-[#6B6760] hover:text-[#1A1918]'
                 }`}
               >
                 {tab}
@@ -590,71 +818,71 @@ export default function SuperadminPortal() {
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search stores, city, phone..."
-              className="bg-slate-950 border border-slate-800 text-xs rounded-xl px-3 py-2 pl-8 text-white placeholder-slate-500 outline-none focus:border-purple-500 w-56"
+              placeholder="Search store, city, phone..."
+              className="bg-[#FAF9F6] border border-[#DDD7CB] text-xs rounded-xl px-3 py-2 pl-8 text-[#1A1918] placeholder-[#9B958C] outline-none focus:border-[#1A1918] focus:bg-white w-56"
             />
-            <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-2.5" />
+            <Search className="w-3.5 h-3.5 text-[#8D877D] absolute left-2.5 top-2.5" />
           </div>
         </div>
       </div>
 
       <div className="overflow-x-auto">
-        <table className="w-full text-left text-sm text-slate-300">
-          <thead className="bg-slate-950/70 text-xs uppercase font-semibold text-slate-400 border-b border-slate-800">
+        <table className="w-full text-left text-sm text-[#3E3B36]">
+          <thead className="bg-[#FAF9F6] text-[11px] uppercase tracking-wider font-bold text-[#6B6760] border-b border-[#EFECE4]">
             <tr>
-              <th className="px-6 py-4">Store &amp; Category</th>
-              <th className="px-6 py-4">Address &amp; City</th>
-              <th className="px-6 py-4">Contact</th>
-              <th className="px-6 py-4">Status &amp; Radar</th>
-              <th className="px-6 py-4 text-right">CRUD Actions</th>
+              <th className="px-6 py-3.5">Store &amp; Category</th>
+              <th className="px-6 py-3.5">Location</th>
+              <th className="px-6 py-3.5">Contact</th>
+              <th className="px-6 py-3.5">KYC &amp; Radar</th>
+              <th className="px-6 py-3.5 text-right">Actions</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-800/80">
+          <tbody className="divide-y divide-[#F1EFE9]">
             {loadingStores ? (
               <tr>
-                <td colSpan={5} className="text-center py-12 text-slate-500 text-xs">
-                  Loading stores from Firebase Cloud SQL...
+                <td colSpan={5} className="text-center py-12 text-[#8D877D] text-xs">
+                  Loading stores from Cloud SQL...
                 </td>
               </tr>
             ) : filteredStores.length === 0 ? (
               <tr>
-                <td colSpan={5} className="text-center py-12 text-slate-500 text-xs">
-                  No stores found matching current filter or search.
+                <td colSpan={5} className="text-center py-12 text-[#8D877D] text-xs">
+                  No stores match the current filter.
                 </td>
               </tr>
             ) : (
               filteredStores.map((store) => (
-                <tr key={store.id} className="hover:bg-slate-800/35 transition-colors">
+                <tr key={store.id} className="hover:bg-[#FAF9F6] transition-colors">
                   <td className="px-6 py-4">
-                    <div className="font-bold text-white flex items-center gap-1.5">
+                    <div className="font-bold text-[#1A1918] flex items-center gap-1.5">
                       <span>{store.store_name}</span>
                       <a
                         href={`/store/${store.id}`}
                         target="_blank"
                         rel="noopener noreferrer"
-                        title="View Public Page"
-                        className="text-slate-400 hover:text-purple-400"
+                        title="Open Public Page"
+                        className="text-[#8D877D] hover:text-[#8B1E24]"
                       >
                         <ExternalLink className="w-3.5 h-3.5" />
                       </a>
                     </div>
-                    <span className="text-xs text-purple-400 font-medium">
+                    <span className="text-xs text-[#8B6F3D] font-semibold">
                       {store.category} · {store.products?.length || 0} items
                     </span>
                   </td>
 
                   <td className="px-6 py-4">
-                    <div className="flex items-center gap-1.5 text-xs text-slate-300">
-                      <MapPin className="w-3.5 h-3.5 text-slate-500 flex-shrink-0" />
+                    <div className="flex items-center gap-1.5 text-xs text-[#4B4843]">
+                      <MapPin className="w-3.5 h-3.5 text-[#9B958C] flex-shrink-0" />
                       <span>
-                        {store.address_line || 'Address not set'}, {store.city} ({store.pincode})
+                        {store.address_line || 'Not specified'}, {store.city} ({store.pincode})
                       </span>
                     </div>
                   </td>
 
                   <td className="px-6 py-4">
-                    <div className="flex items-center gap-1.5 text-xs text-slate-300">
-                      <Phone className="w-3.5 h-3.5 text-slate-500" />
+                    <div className="flex items-center gap-1.5 text-xs text-[#4B4843] font-medium">
+                      <Phone className="w-3.5 h-3.5 text-[#9B958C]" />
                       <span>{store.phone_contact || 'N/A'}</span>
                     </div>
                   </td>
@@ -662,21 +890,20 @@ export default function SuperadminPortal() {
                   <td className="px-6 py-4">
                     <div className="flex items-center gap-2">
                       <span
-                        className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold border capitalize ${
+                        className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold border capitalize ${
                           store.verification_status === 'verified'
-                            ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'
+                            ? 'bg-[#ECFDF5] text-[#065F46] border-[#A7F3D0]'
                             : store.verification_status === 'rejected'
-                            ? 'bg-red-500/20 text-red-400 border-red-500/30'
-                            : 'bg-amber-500/20 text-amber-400 border-amber-500/30'
+                            ? 'bg-[#FEF2F2] text-[#991B1B] border-[#FECACA]'
+                            : 'bg-[#FEF8E6] text-[#92400E] border-[#FDE68A]'
                         }`}
                       >
                         {store.verification_status}
                       </span>
-                      {store.is_live_open ? (
-                        <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" title="Counter Live Open" />
-                      ) : (
-                        <span className="w-2 h-2 rounded-full bg-slate-600" title="Closed" />
-                      )}
+                      <span
+                        className={`w-2 h-2 rounded-full ${store.is_live_open ? 'bg-[#10B981]' : 'bg-[#D6D3CB]'}`}
+                        title={store.is_live_open ? 'Live Open' : 'Closed'}
+                      />
                     </div>
                   </td>
 
@@ -685,23 +912,21 @@ export default function SuperadminPortal() {
                       {store.verification_status !== 'verified' && (
                         <button
                           onClick={() => handleUpdateStatus(store, 'verified')}
-                          title="Approve & Verify"
-                          className="p-1.5 rounded-lg bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20 transition-colors cursor-pointer"
+                          title="Verify Store"
+                          className="p-1.5 rounded-lg bg-[#ECFDF5] text-[#047857] border border-[#A7F3D0] hover:bg-[#D1FAE5] cursor-pointer"
                         >
                           <CheckCircle className="w-4 h-4" />
                         </button>
                       )}
-
                       {store.verification_status !== 'rejected' && (
                         <button
                           onClick={() => handleUpdateStatus(store, 'rejected')}
                           title="Reject KYC"
-                          className="p-1.5 rounded-lg bg-red-500/10 text-red-400 hover:bg-red-500/20 transition-colors cursor-pointer"
+                          className="p-1.5 rounded-lg bg-[#FEF2F2] text-[#B91C1C] border border-[#FECACA] hover:bg-[#FEE2E2] cursor-pointer"
                         >
                           <XCircle className="w-4 h-4" />
                         </button>
                       )}
-
                       <button
                         onClick={() => {
                           setCurrentEditStore({
@@ -712,16 +937,15 @@ export default function SuperadminPortal() {
                           });
                           setShowEditModal(true);
                         }}
-                        title="Edit Store Metadata"
-                        className="p-1.5 rounded-lg bg-slate-800 text-slate-300 hover:bg-slate-700 hover:text-white transition-colors cursor-pointer"
+                        title="Edit Store"
+                        className="p-1.5 rounded-lg bg-[#FAF9F6] text-[#4B4843] border border-[#E6E2D8] hover:border-[#1A1918] hover:text-[#1A1918] cursor-pointer"
                       >
                         <Edit className="w-4 h-4" />
                       </button>
-
                       <button
                         onClick={() => setStoreToDelete(store)}
-                        title="Delete Store From Platform"
-                        className="p-1.5 rounded-lg bg-red-950/70 text-red-400 hover:bg-red-900/70 transition-colors cursor-pointer"
+                        title="Delete Store"
+                        className="p-1.5 rounded-lg bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA] hover:bg-[#FEE2E2] cursor-pointer"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -736,60 +960,234 @@ export default function SuperadminPortal() {
     </section>
   );
 
-  const renderSubscriptionsSection = () => (
-    <section className="rounded-2xl bg-slate-900/70 border border-slate-800 overflow-hidden shadow-xl">
-      <div className="p-6 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+  const renderUsersSection = () => (
+    <section className="rounded-2xl bg-white border border-[#E6E2D8] overflow-hidden shadow-xs">
+      <div className="p-5 sm:p-6 border-b border-[#EFECE4] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
-          <h2 className="text-lg font-bold text-white flex flex-wrap items-center gap-2">
-            <Crown className="w-5 h-5 text-amber-400" />
-            <span>Partner Subscriptions &amp; Razorpay Status</span>
-            <span
-              className={`px-2.5 py-0.5 text-xs rounded-full font-bold border ${
-                razorpayMode === 'sandbox'
-                  ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
-                  : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
-              }`}
-            >
-              Razorpay: {razorpayMode === 'sandbox' ? 'Sandbox Mode' : `${razorpayMode.toUpperCase()} Keys Active`}
+          <h2 className="font-serif text-xl font-bold text-[#1A1918] flex items-center gap-2.5">
+            <Users className="w-5 h-5 text-[#8B1E24]" />
+            <span>Client &amp; Shopkeeper Accounts</span>
+            <span className="px-2.5 py-0.5 font-sans text-xs rounded-full bg-[#F4F1EA] text-[#1A1918] font-bold border border-[#E4DFD4]">
+              {filteredUsers.length} Accounts
             </span>
           </h2>
-          <p className="text-xs text-slate-400 mt-1">
-            Verified Razorpay Monthly (₹99) / Annual (₹1,188) payments activate automatically; manual Admin override is also available below.
+          <p className="text-xs text-[#6B6760] mt-1">
+            Deactivate or reactivate login access for Customers &amp; Shopkeepers, or send a personal message directly.
           </p>
         </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex items-center bg-[#FAF9F6] rounded-xl p-1 border border-[#E6E2D8] text-xs font-semibold">
+            {[
+              { id: 'all', label: `All (${users.length})` },
+              { id: 'customer', label: `Clients (${customerUsersCount})` },
+              { id: 'dukandar', label: `Shopkeepers (${partnerUsersCount})` },
+              { id: 'deactivated', label: `Deactivated (${deactivatedUsersCount})` },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                onClick={() => setUserRoleFilter(tab.id as any)}
+                className={`px-3 py-1.5 rounded-lg transition-colors cursor-pointer ${
+                  userRoleFilter === tab.id
+                    ? 'bg-[#1A1918] text-white'
+                    : 'text-[#6B6760] hover:text-[#1A1918]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="relative">
+            <input
+              type="text"
+              value={userSearch}
+              onChange={(e) => setUserSearch(e.target.value)}
+              placeholder="Search name, email, store..."
+              className="bg-[#FAF9F6] border border-[#DDD7CB] text-xs rounded-xl px-3 py-2 pl-8 text-[#1A1918] placeholder-[#9B958C] outline-none focus:border-[#1A1918] focus:bg-white w-56"
+            />
+            <Search className="w-3.5 h-3.5 text-[#8D877D] absolute left-2.5 top-2.5" />
+          </div>
+        </div>
+      </div>
+
+      <div className="overflow-x-auto">
+        <table className="w-full text-left text-sm text-[#3E3B36]">
+          <thead className="bg-[#FAF9F6] text-[11px] uppercase tracking-wider font-bold text-[#6B6760] border-b border-[#EFECE4]">
+            <tr>
+              <th className="px-6 py-3.5">Account Holder</th>
+              <th className="px-6 py-3.5">Role &amp; Store</th>
+              <th className="px-6 py-3.5">Contact Details</th>
+              <th className="px-6 py-3.5">Account Status</th>
+              <th className="px-6 py-3.5 text-right">Governance Actions</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[#F1EFE9]">
+            {loadingUsers ? (
+              <tr>
+                <td colSpan={5} className="text-center py-12 text-[#8D877D] text-xs">
+                  Loading customer &amp; shopkeeper directory...
+                </td>
+              </tr>
+            ) : filteredUsers.length === 0 ? (
+              <tr>
+                <td colSpan={5} className="text-center py-12 text-[#8D877D] text-xs">
+                  No user accounts found for this filter.
+                </td>
+              </tr>
+            ) : (
+              filteredUsers.map((u) => {
+                const isUpdating = updatingUserId === u.id;
+                const isPartner = u.role === 'dukandar';
+                return (
+                  <tr
+                    key={u.id}
+                    className={`hover:bg-[#FAF9F6] transition-colors ${u.is_active === false ? 'bg-[#FEF2F2]/40' : ''}`}
+                  >
+                    <td className="px-6 py-4">
+                      <div className="font-bold text-[#1A1918]">{u.full_name}</div>
+                      <div className="text-[11px] font-mono text-[#8D877D]">ID: {u.id.slice(0, 14)}...</div>
+                    </td>
+
+                    <td className="px-6 py-4">
+                      <span
+                        className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
+                          isPartner
+                            ? 'bg-[#FEF8E6] text-[#92400E] border-[#FDE68A]'
+                            : 'bg-[#F4F1EA] text-[#1A1918] border-[#E4DFD4]'
+                        }`}
+                      >
+                        {isPartner ? 'Shopkeeper (Partner)' : 'Client (Customer)'}
+                      </span>
+                      {u.store_name && (
+                        <div className="text-xs font-semibold text-[#8B6F3D] mt-1">{u.store_name}</div>
+                      )}
+                    </td>
+
+                    <td className="px-6 py-4 text-xs">
+                      <div className="text-[#1A1918] font-medium">{u.email || 'No email'}</div>
+                      <div className="text-[#6B6760]">{u.phone || 'No phone'}</div>
+                    </td>
+
+                    <td className="px-6 py-4">
+                      <span
+                        className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
+                          u.is_active !== false
+                            ? 'bg-[#ECFDF5] text-[#065F46] border-[#A7F3D0]'
+                            : 'bg-[#FEF2F2] text-[#991B1B] border-[#FECACA]'
+                        }`}
+                      >
+                        {u.is_active !== false ? 'Active' : 'Deactivated'}
+                      </span>
+                      {u.is_active === false && u.deactivation_reason && (
+                        <div className="text-[11px] text-[#991B1B] mt-1 max-w-[200px] truncate">
+                          {u.deactivation_reason}
+                        </div>
+                      )}
+                    </td>
+
+                    <td className="px-6 py-4 text-right">
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          onClick={() => jumpToMessageUser(u)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-[#FAF9F6] hover:bg-[#F4F1EA] text-[#1A1918] border border-[#DDD7CB] cursor-pointer"
+                        >
+                          <MessageSquare className="w-3.5 h-3.5 text-[#8B1E24]" />
+                          <span>Message</span>
+                        </button>
+
+                        {u.is_active !== false ? (
+                          <button
+                            onClick={() =>
+                              setDeactivateTarget({
+                                kind: 'account',
+                                userId: u.id,
+                                label: `${u.full_name} (${isPartner ? 'Shopkeeper' : 'Client'})`,
+                              })
+                            }
+                            disabled={isUpdating}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold bg-[#FEF2F2] hover:bg-[#DC2626] hover:text-white text-[#991B1B] border border-[#FECACA] transition-colors disabled:opacity-50 cursor-pointer"
+                          >
+                            <UserX className="w-3.5 h-3.5" />
+                            <span>{isUpdating ? 'Wait...' : 'Deactivate Account'}</span>
+                          </button>
+                        ) : (
+                          <button
+                            onClick={() => handleToggleUserAccount(u.id, 'activate')}
+                            disabled={isUpdating}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold bg-[#047857] hover:bg-[#065F46] text-white transition-colors disabled:opacity-50 cursor-pointer"
+                          >
+                            <UserCheck className="w-3.5 h-3.5" />
+                            <span>{isUpdating ? 'Wait...' : 'Reactivate'}</span>
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+
+  const renderSubscriptionsSection = () => (
+    <section className="rounded-2xl bg-white border border-[#E6E2D8] overflow-hidden shadow-xs">
+      <div className="p-5 sm:p-6 border-b border-[#EFECE4] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h2 className="font-serif text-xl font-bold text-[#1A1918] flex flex-wrap items-center gap-2.5">
+            <Crown className="w-5 h-5 text-[#B45309]" />
+            <span>Partner Subscriptions &amp; Plan Control</span>
+            <span
+              className={`px-2.5 py-0.5 font-sans text-[11px] rounded-full font-bold border ${
+                razorpayMode === 'sandbox'
+                  ? 'bg-[#FEF8E6] text-[#92400E] border-[#FDE68A]'
+                  : 'bg-[#ECFDF5] text-[#065F46] border-[#A7F3D0]'
+              }`}
+            >
+              Razorpay: {razorpayMode === 'sandbox' ? 'Sandbox Mode' : `${razorpayMode.toUpperCase()} Live`}
+            </span>
+          </h2>
+          <p className="text-xs text-[#6B6760] mt-1">
+            Activate Monthly (₹99) / Annual (₹1,188) plans or immediately deactivate any partner&apos;s subscription plan.
+          </p>
+        </div>
+
         <button
           onClick={() => {
             fetchSubscriptions();
             fetchPaymentLogs();
           }}
-          className="flex items-center gap-1.5 text-xs font-bold px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 self-start sm:self-auto cursor-pointer"
+          className="flex items-center gap-1.5 text-xs font-bold px-3.5 py-2 rounded-xl bg-[#FAF9F6] hover:bg-[#F4F1EA] text-[#1A1918] border border-[#DDD7CB] self-start sm:self-auto cursor-pointer"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loadingSubs || loadingLogs ? 'animate-spin' : ''}`} />
-          <span>Refresh Payments</span>
+          <span>Refresh Ledger</span>
         </button>
       </div>
 
       <div className="overflow-x-auto">
-        <table className="w-full text-left text-sm text-slate-300">
-          <thead className="bg-slate-950/70 text-xs uppercase font-semibold text-slate-400 border-b border-slate-800">
+        <table className="w-full text-left text-sm text-[#3E3B36]">
+          <thead className="bg-[#FAF9F6] text-[11px] uppercase tracking-wider font-bold text-[#6B6760] border-b border-[#EFECE4]">
             <tr>
-              <th className="px-6 py-4">Partner &amp; Store</th>
-              <th className="px-6 py-4">Plan &amp; Amount</th>
-              <th className="px-6 py-4">Payment / Ref Status</th>
-              <th className="px-6 py-4">Create / Expire Date</th>
-              <th className="px-6 py-4 text-right">Manual Action</th>
+              <th className="px-6 py-3.5">Partner &amp; Store</th>
+              <th className="px-6 py-3.5">Plan &amp; Amount</th>
+              <th className="px-6 py-3.5">Status &amp; Razorpay Ref</th>
+              <th className="px-6 py-3.5">Dates</th>
+              <th className="px-6 py-3.5 text-right">Plan Governance</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-800/80">
+          <tbody className="divide-y divide-[#F1EFE9]">
             {loadingSubs ? (
               <tr>
-                <td colSpan={5} className="text-center py-10 text-slate-500 text-xs">
-                  Loading partner subscriptions from Firebase DB...
+                <td colSpan={5} className="text-center py-10 text-[#8D877D] text-xs">
+                  Loading partner subscriptions from Cloud SQL...
                 </td>
               </tr>
             ) : subscriptions.length === 0 ? (
               <tr>
-                <td colSpan={5} className="text-center py-10 text-slate-500 text-xs">
+                <td colSpan={5} className="text-center py-10 text-[#8D877D] text-xs">
                   No partner subscription records found yet.
                 </td>
               </tr>
@@ -798,61 +1196,69 @@ export default function SuperadminPortal() {
                 const isPaidWaiting =
                   sub.payment_status === 'paid_pending_admin' || sub.status === 'pending_activation';
                 const isDoneActive = sub.payment_status === 'done' && sub.status === 'active';
+                const isDeactivated = sub.status === 'deactivated' || sub.payment_status === 'deactivated_by_admin';
                 const uid = String(sub.user_id || sub.id);
+
                 return (
                   <tr
                     key={uid}
-                    className={`hover:bg-slate-800/35 transition-colors ${isPaidWaiting ? 'bg-amber-500/5' : ''}`}
+                    className={`hover:bg-[#FAF9F6] transition-colors ${
+                      isDeactivated ? 'bg-[#FEF2F2]/40' : isPaidWaiting ? 'bg-[#FEF8E6]/40' : ''
+                    }`}
                   >
                     <td className="px-6 py-4">
-                      <div className="font-bold text-white">{sub.store_name || 'Partner Store'}</div>
-                      <div className="text-xs text-slate-400">
+                      <div className="font-bold text-[#1A1918]">{sub.store_name || 'Partner Store'}</div>
+                      <div className="text-xs text-[#6B6760]">
                         {sub.partner_name} · {sub.partner_email || sub.partner_phone || 'N/A'}
                       </div>
                     </td>
+
                     <td className="px-6 py-4">
-                      <div className="flex items-center gap-1.5 font-bold text-white">
-                        <CreditCard className="w-3.5 h-3.5 text-purple-400" />
+                      <div className="flex items-center gap-1.5 font-bold text-[#1A1918]">
+                        <CreditCard className="w-3.5 h-3.5 text-[#8B6F3D]" />
                         <span>{sub.plan_name || sub.plan}</span>
                       </div>
-                      <span className="text-xs font-extrabold text-emerald-400">
+                      <span className="text-xs font-extrabold text-[#047857]">
                         ₹{sub.amount || 0}{' '}
-                        {sub.plan === 'yearly' ? '(Annual)' : sub.plan === 'monthly' ? '(Monthly)' : '(7-Day Trial)'}
+                        {sub.plan === 'yearly' ? '(Annual)' : sub.plan === 'monthly' ? '(Monthly)' : '(Trial)'}
                       </span>
                     </td>
+
                     <td className="px-6 py-4">
                       <span
-                        className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold border ${
-                          isPaidWaiting
-                            ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                        className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
+                          isDeactivated
+                            ? 'bg-[#FEF2F2] text-[#991B1B] border-[#FECACA]'
+                            : isPaidWaiting
+                            ? 'bg-[#FEF8E6] text-[#92400E] border-[#FDE68A]'
                             : isDoneActive
-                            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                            ? 'bg-[#ECFDF5] text-[#065F46] border-[#A7F3D0]'
                             : sub.status === 'expired'
-                            ? 'bg-red-500/20 text-red-300 border-red-500/40'
-                            : 'bg-blue-500/20 text-blue-300 border-blue-500/40'
+                            ? 'bg-[#FEF2F2] text-[#991B1B] border-[#FECACA]'
+                            : 'bg-[#F4F1EA] text-[#1A1918] border-[#E4DFD4]'
                         }`}
                       >
-                        {isPaidWaiting
-                          ? 'Payment Successful • Needs Activation'
+                        {isDeactivated
+                          ? 'Deactivated by Admin'
+                          : isPaidWaiting
+                          ? 'Paid • Needs Activation'
                           : isDoneActive
-                          ? 'Done • Active'
+                          ? 'Active & Verified'
                           : sub.status === 'expired'
                           ? 'Expired'
-                          : `${sub.days_remaining ?? 7}d Trial`}
+                          : `${sub.days_remaining ?? 7}d Free Trial`}
                       </span>
                       {(sub.razorpay_payment_id || sub.razorpay_order_id || sub.transaction_ref) && (
-                        <div className="text-[11px] font-mono text-slate-400 mt-1 space-y-0.5">
-                          {sub.payment_method && (
-                            <div className="text-blue-300 font-sans font-semibold">Method: {sub.payment_method}</div>
-                          )}
-                          {sub.razorpay_order_id && <div>Order: {sub.razorpay_order_id}</div>}
-                          {(sub.razorpay_payment_id || sub.transaction_ref) && (
-                            <div>Pay Ref: {sub.razorpay_payment_id || sub.transaction_ref}</div>
-                          )}
+                        <div className="text-[11px] font-mono text-[#6B6760] mt-1">
+                          {sub.razorpay_payment_id || sub.transaction_ref || sub.razorpay_order_id}
                         </div>
                       )}
+                      {isDeactivated && sub.deactivation_reason && (
+                        <div className="text-[11px] text-[#991B1B] mt-1">{sub.deactivation_reason}</div>
+                      )}
                     </td>
-                    <td className="px-6 py-4 text-xs text-slate-400">
+
+                    <td className="px-6 py-4 text-xs text-[#6B6760]">
                       <div>Created: {sub.create_date ? new Date(sub.create_date).toLocaleDateString('en-IN') : 'N/A'}</div>
                       <div>
                         Expires:{' '}
@@ -861,41 +1267,53 @@ export default function SuperadminPortal() {
                           : 'N/A'}
                       </div>
                     </td>
+
                     <td className="px-6 py-4 text-right">
-                      <div className="flex items-center justify-end gap-2">
-                        {sub.plan !== 'trial_7d' ? (
+                      <div className="flex items-center justify-end gap-1.5 flex-wrap">
+                        {sub.plan !== 'trial_7d' && sub.plan !== 'deactivated' && !isDoneActive && (
                           <button
                             onClick={() => handleManualActivatePlan(sub)}
-                            disabled={activatingUserId === uid || isDoneActive}
-                            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
-                              isDoneActive
-                                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 cursor-default'
-                                : 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm cursor-pointer'
-                            }`}
+                            disabled={activatingUserId === uid}
+                            className="px-3 py-1.5 rounded-lg text-xs font-bold bg-[#047857] hover:bg-[#065F46] text-white cursor-pointer"
                           >
-                            {activatingUserId === uid
-                              ? 'Activating...'
-                              : isDoneActive
-                              ? '✓ Activated'
-                              : `Activate ₹${sub.amount}`}
+                            {activatingUserId === uid ? 'Wait...' : `Activate ₹${sub.amount}`}
                           </button>
-                        ) : (
+                        )}
+
+                        {(sub.plan === 'trial_7d' || isDeactivated) && (
                           <>
                             <button
                               onClick={() => handleManualActivatePlan(sub, 'monthly')}
                               disabled={activatingUserId === uid}
-                              className="px-2.5 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold cursor-pointer"
+                              className="px-2.5 py-1.5 rounded-lg bg-[#1A1918] hover:bg-[#3A3734] text-white text-xs font-bold cursor-pointer"
                             >
                               +₹99 Mo
                             </button>
                             <button
                               onClick={() => handleManualActivatePlan(sub, 'yearly')}
                               disabled={activatingUserId === uid}
-                              className="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold cursor-pointer"
+                              className="px-2.5 py-1.5 rounded-lg bg-[#8B6F3D] hover:bg-[#735A30] text-white text-xs font-bold cursor-pointer"
                             >
                               +₹1,188 Yr
                             </button>
                           </>
+                        )}
+
+                        {!isDeactivated && (
+                          <button
+                            onClick={() =>
+                              setDeactivateTarget({
+                                kind: 'plan',
+                                userId: uid,
+                                label: `${sub.store_name || sub.partner_name} (${sub.plan_name || sub.plan})`,
+                              })
+                            }
+                            disabled={activatingUserId === uid}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-[#FEF2F2] hover:bg-[#DC2626] hover:text-white text-[#991B1B] border border-[#FECACA] transition-colors cursor-pointer"
+                          >
+                            <Ban className="w-3.5 h-3.5" />
+                            <span>Deactivate Plan</span>
+                          </button>
                         )}
                       </div>
                     </td>
@@ -910,17 +1328,18 @@ export default function SuperadminPortal() {
   );
 
   const renderPaymentLogsSection = () => (
-    <section className="rounded-2xl bg-slate-900/70 border border-slate-800 overflow-hidden shadow-xl">
-      <div className="p-6 border-b border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+    <section className="rounded-2xl bg-white border border-[#E6E2D8] overflow-hidden shadow-xs">
+      <div className="p-5 sm:p-6 border-b border-[#EFECE4] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
-          <h2 className="text-lg font-bold text-white flex items-center gap-2">
-            <CreditCard className="w-5 h-5 text-blue-400" />
-            <span>Razorpay Payment Status &amp; DB Logs ({paymentLogs.length})</span>
+          <h2 className="font-serif text-xl font-bold text-[#1A1918] flex items-center gap-2.5">
+            <Receipt className="w-5 h-5 text-[#8B1E24]" />
+            <span>Razorpay Audit Ledger ({paymentLogs.length})</span>
           </h2>
-          <p className="text-xs text-slate-400 mt-1">
-            Complete audit trail from Firebase Data Connect (<code>payment_logs</code>) &amp; Firestore — orders, checkouts, verified captures, activations &amp; failures.
+          <p className="text-xs text-[#6B6760] mt-1">
+            Audit trail from Cloud SQL &amp; Firestore — orders, captures, admin overrides &amp; deactivations.
           </p>
         </div>
+
         <div className="flex flex-wrap items-center gap-2">
           {(['all', 'success', 'created', 'failed'] as const).map((tab) => (
             <button
@@ -928,33 +1347,33 @@ export default function SuperadminPortal() {
               onClick={() => setLogFilter(tab)}
               className={`px-3 py-1.5 rounded-lg text-xs font-bold capitalize border transition-colors cursor-pointer ${
                 logFilter === tab
-                  ? 'bg-blue-600 text-white border-blue-500'
-                  : 'bg-slate-950 text-slate-300 border-slate-800 hover:bg-slate-800'
+                  ? 'bg-[#1A1918] text-white border-[#1A1918]'
+                  : 'bg-[#FAF9F6] text-[#6B6760] border-[#E6E2D8] hover:text-[#1A1918]'
               }`}
             >
-              {tab === 'success' ? 'Captured / Active' : tab === 'created' ? 'Orders / Attempted' : tab}
+              {tab === 'success' ? 'Captured / Active' : tab === 'created' ? 'Orders / Pending' : tab}
             </button>
           ))}
         </div>
       </div>
 
       <div className="overflow-x-auto">
-        <table className="w-full text-left text-xs text-slate-300">
-          <thead className="bg-slate-950/70 text-[11px] uppercase font-semibold text-slate-400 border-b border-slate-800">
+        <table className="w-full text-left text-xs text-[#3E3B36]">
+          <thead className="bg-[#FAF9F6] text-[11px] uppercase tracking-wider font-bold text-[#6B6760] border-b border-[#EFECE4]">
             <tr>
               <th className="px-5 py-3.5">Partner &amp; Plan</th>
               <th className="px-5 py-3.5">Event &amp; Status</th>
-              <th className="px-5 py-3.5">Gateway &amp; Method</th>
+              <th className="px-5 py-3.5">Gateway</th>
               <th className="px-5 py-3.5">Razorpay IDs</th>
-              <th className="px-5 py-3.5">Details / Message</th>
+              <th className="px-5 py-3.5">Details</th>
               <th className="px-5 py-3.5">Timestamp</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-800/80">
+          <tbody className="divide-y divide-[#F1EFE9]">
             {loadingLogs ? (
               <tr>
-                <td colSpan={6} className="text-center py-8 text-slate-500">
-                  Loading Razorpay logs from Firebase Cloud SQL...
+                <td colSpan={6} className="text-center py-8 text-[#8D877D]">
+                  Loading payment logs...
                 </td>
               </tr>
             ) : (() => {
@@ -963,14 +1382,15 @@ export default function SuperadminPortal() {
                 if (logFilter === 'success') return ['captured', 'active', 'verified', 'done'].includes(st);
                 if (logFilter === 'created')
                   return ['created', 'attempted', 'authorized', 'paid_pending_admin', 'pending'].includes(st);
-                if (logFilter === 'failed') return st === 'failed' || Boolean(l.error_code);
+                if (logFilter === 'failed')
+                  return st === 'failed' || st === 'deactivated' || Boolean(l.error_code);
                 return true;
               });
               if (filteredLogs.length === 0) {
                 return (
                   <tr>
-                    <td colSpan={6} className="text-center py-8 text-slate-500">
-                      No payment logs match this filter yet.
+                    <td colSpan={6} className="text-center py-8 text-[#8D877D]">
+                      No payment logs match this filter.
                     </td>
                   </tr>
                 );
@@ -978,52 +1398,48 @@ export default function SuperadminPortal() {
               return filteredLogs.map((log) => {
                 const st = String(log.status || '').toLowerCase();
                 const isSuccess = ['captured', 'active', 'verified', 'done'].includes(st);
-                const isFail = st === 'failed' || Boolean(log.error_code);
+                const isFail = st === 'failed' || st === 'deactivated' || Boolean(log.error_code);
                 return (
-                  <tr key={log.id} className="hover:bg-slate-800/35 transition-colors">
+                  <tr key={log.id} className="hover:bg-[#FAF9F6] transition-colors">
                     <td className="px-5 py-3.5">
-                      <div className="font-bold text-white">{log.store_name || log.partner_name}</div>
-                      <div className="text-[11px] text-slate-400">
-                        {log.plan_name} · <span className="text-emerald-400 font-bold">₹{log.amount}</span>
+                      <div className="font-bold text-[#1A1918]">{log.store_name || log.partner_name}</div>
+                      <div className="text-[11px] text-[#6B6760]">
+                        {log.plan_name} · <span className="text-[#047857] font-bold">₹{log.amount}</span>
                       </div>
                     </td>
                     <td className="px-5 py-3.5">
-                      <div className="font-semibold text-slate-200 uppercase text-[11px]">
+                      <div className="font-bold text-[#1A1918] uppercase text-[11px]">
                         {String(log.event_type || '').replace(/_/g, ' ')}
                       </div>
                       <span
                         className={`inline-flex mt-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
                           isSuccess
-                            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                            ? 'bg-[#ECFDF5] text-[#065F46] border-[#A7F3D0]'
                             : isFail
-                            ? 'bg-red-500/20 text-red-300 border-red-500/40'
-                            : 'bg-blue-500/20 text-blue-300 border-blue-500/40'
+                            ? 'bg-[#FEF2F2] text-[#991B1B] border-[#FECACA]'
+                            : 'bg-[#FEF8E6] text-[#92400E] border-[#FDE68A]'
                         }`}
                       >
                         {String(log.status || '').toUpperCase()}
                       </span>
                     </td>
                     <td className="px-5 py-3.5">
-                      <div className="font-semibold text-slate-200">{log.gateway}</div>
-                      <div className="text-[11px] text-slate-400">{log.payment_method || 'razorpay'}</div>
+                      <div className="font-semibold text-[#1A1918]">{log.gateway}</div>
+                      <div className="text-[11px] text-[#6B6760]">{log.payment_method || 'razorpay'}</div>
                     </td>
-                    <td className="px-5 py-3.5 font-mono text-[11px] text-slate-300">
+                    <td className="px-5 py-3.5 font-mono text-[11px] text-[#4B4843]">
                       {log.razorpay_order_id && <div>Ord: {log.razorpay_order_id}</div>}
                       {log.razorpay_payment_id && (
-                        <div className="text-emerald-300">Pay: {log.razorpay_payment_id}</div>
+                        <div className="text-[#047857]">Pay: {log.razorpay_payment_id}</div>
                       )}
-                      {log.receipt && <div className="text-slate-500">Rcpt: {log.receipt}</div>}
                     </td>
                     <td className="px-5 py-3.5 max-w-xs">
-                      <div className="text-slate-200">{log.message || '-'}</div>
+                      <div className="text-[#1A1918]">{log.message || '-'}</div>
                       {log.error_description && (
-                        <div className="text-red-400 text-[11px] mt-0.5">
-                          {log.error_code ? `[${log.error_code}] ` : ''}
-                          {log.error_description}
-                        </div>
+                        <div className="text-[#991B1B] text-[11px] mt-0.5">{log.error_description}</div>
                       )}
                     </td>
-                    <td className="px-5 py-3.5 text-slate-400 whitespace-nowrap">
+                    <td className="px-5 py-3.5 text-[#6B6760] whitespace-nowrap">
                       {log.created_at ? new Date(log.created_at).toLocaleString('en-IN') : 'N/A'}
                     </td>
                   </tr>
@@ -1036,79 +1452,249 @@ export default function SuperadminPortal() {
     </section>
   );
 
-  const renderBroadcastSection = () => (
-    <section className="p-6 rounded-2xl bg-slate-900/70 border border-slate-800 shadow-xl">
-      <div className="flex items-center gap-2 mb-4">
-        <Radio className="w-5 h-5 text-purple-400" />
-        <h3 className="text-base font-bold text-white">Global Superadmin Push Broadcast</h3>
-      </div>
-      <form onSubmit={handleSendBroadcast} className="space-y-4">
-        <div className="flex flex-col sm:flex-row gap-4">
-          <input
-            type="text"
-            value={broadcastMessage}
-            onChange={(e) => setBroadcastMessage(e.target.value)}
-            placeholder="Compose network-wide alert to merchants and active shoppers..."
-            className="flex-1 bg-slate-950 border border-slate-800 text-sm rounded-xl px-4 py-2.5 text-white placeholder-slate-500 outline-none focus:border-purple-500"
-          />
-          <select
-            value={broadcastTarget}
-            onChange={(e) => setBroadcastTarget(e.target.value as any)}
-            className="bg-slate-950 border border-slate-800 text-xs rounded-xl px-3 py-2.5 text-slate-300 outline-none"
-          >
-            <option value="all">Broadcast to All Users</option>
-            <option value="merchants">Merchants Only</option>
-            <option value="customers">Customers Only</option>
-          </select>
+  const renderMessagesSection = () => (
+    <section className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      {/* Personal Direct Message Composer */}
+      <div className="lg:col-span-5 rounded-2xl bg-white border border-[#E6E2D8] p-6 shadow-xs space-y-4">
+        <div className="flex items-center justify-between border-b border-[#EFECE4] pb-3.5">
+          <div>
+            <h2 className="font-serif text-xl font-bold text-[#1A1918] flex items-center gap-2">
+              <Mail className="w-5 h-5 text-[#8B1E24]" />
+              <span>Dispatch Personal Message</span>
+            </h2>
+            <p className="text-xs text-[#6B6760] mt-0.5">
+              Delivers live via Socket.io + stores in recipient&apos;s Admin Inbox
+            </p>
+          </div>
+        </div>
+
+        {/* Mode Switcher */}
+        <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#FAF9F6] border border-[#E6E2D8]">
           <button
-            type="submit"
-            disabled={!broadcastMessage.trim()}
-            className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white text-xs font-bold flex items-center justify-center gap-2 transition-all disabled:opacity-50 cursor-pointer"
+            type="button"
+            onClick={() => setMsgMode('individual')}
+            className={`py-2 px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+              msgMode === 'individual' ? 'bg-[#1A1918] text-white' : 'text-[#6B6760] hover:text-[#1A1918]'
+            }`}
           >
-            <Send className="w-3.5 h-3.5" />
-            <span>Dispatch Alert</span>
+            1-on-1 Personal
+          </button>
+          <button
+            type="button"
+            onClick={() => setMsgMode('group')}
+            className={`py-2 px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+              msgMode === 'group' ? 'bg-[#1A1918] text-white' : 'text-[#6B6760] hover:text-[#1A1918]'
+            }`}
+          >
+            Group Broadcast
           </button>
         </div>
-        {broadcastSuccess && (
-          <p className="text-xs text-emerald-400 font-semibold flex items-center gap-1.5">
-            <CheckCircle className="w-4 h-4" /> Broadcast notification delivered!
-          </p>
-        )}
-      </form>
+
+        <form onSubmit={handleSendPersonalMessage} className="space-y-3.5 text-xs">
+          {msgMode === 'individual' ? (
+            <>
+              <div>
+                <label className="block font-bold text-[#4B4843] mb-1.5 uppercase tracking-wider text-[10px]">
+                  Filter Recipient Role
+                </label>
+                <div className="flex gap-2">
+                  {[
+                    { id: 'all', label: 'All' },
+                    { id: 'customer', label: 'Clients (Customers)' },
+                    { id: 'dukandar', label: 'Shopkeepers (Partners)' },
+                  ].map((r) => (
+                    <button
+                      key={r.id}
+                      type="button"
+                      onClick={() => {
+                        setRecipientFilter(r.id as any);
+                        const match = users.find((u) => r.id === 'all' || u.role === r.id);
+                        if (match) setSelectedRecipientId(match.id);
+                      }}
+                      className={`px-3 py-1.5 rounded-lg border font-semibold cursor-pointer ${
+                        recipientFilter === r.id
+                          ? 'bg-[#FDF1EF] border-[#8B1E24] text-[#8B1E24]'
+                          : 'bg-[#FAF9F6] border-[#DDD7CB] text-[#6B6760]'
+                      }`}
+                    >
+                      {r.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-bold text-[#4B4843] mb-1 uppercase tracking-wider text-[10px]">
+                  Select Recipient *
+                </label>
+                <select
+                  value={selectedRecipientId}
+                  onChange={(e) => setSelectedRecipientId(e.target.value)}
+                  className="w-full bg-[#FAF9F6] border border-[#DDD7CB] focus:border-[#1A1918] focus:bg-white rounded-xl px-3 py-2.5 text-[#1A1918] font-medium outline-none"
+                >
+                  {selectableRecipients.length === 0 ? (
+                    <option value="">No users available</option>
+                  ) : (
+                    selectableRecipients.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.full_name} ({u.role === 'dukandar' ? 'Shopkeeper' : 'Client'}) — {u.store_name || u.email || u.phone}
+                      </option>
+                    ))
+                  )}
+                </select>
+              </div>
+            </>
+          ) : (
+            <div>
+              <label className="block font-bold text-[#4B4843] mb-1 uppercase tracking-wider text-[10px]">
+                Audience Group *
+              </label>
+              <select
+                value={targetGroup}
+                onChange={(e) => setTargetGroup(e.target.value as any)}
+                className="w-full bg-[#FAF9F6] border border-[#DDD7CB] focus:border-[#1A1918] rounded-xl px-3 py-2.5 text-[#1A1918] font-medium outline-none"
+              >
+                <option value="all">All Clients &amp; Shopkeepers ({users.length})</option>
+                <option value="customers">All Clients / Customers ({customerUsersCount})</option>
+                <option value="dukandar">All Shopkeepers / Partners ({partnerUsersCount})</option>
+              </select>
+            </div>
+          )}
+
+          <div>
+            <label className="block font-bold text-[#4B4843] mb-1 uppercase tracking-wider text-[10px]">
+              Subject / Heading
+            </label>
+            <input
+              type="text"
+              value={msgSubject}
+              onChange={(e) => setMsgSubject(e.target.value)}
+              placeholder="e.g. Account Verification Update or Important Offer Notice"
+              className="w-full bg-[#FAF9F6] border border-[#DDD7CB] focus:border-[#1A1918] focus:bg-white rounded-xl px-3 py-2.5 text-[#1A1918] outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block font-bold text-[#4B4843] mb-1 uppercase tracking-wider text-[10px]">
+              Personal Message *
+            </label>
+            <textarea
+              rows={4}
+              value={msgBody}
+              onChange={(e) => setMsgBody(e.target.value)}
+              placeholder="Write your direct personal message to this customer or shopkeeper..."
+              className="w-full bg-[#FAF9F6] border border-[#DDD7CB] focus:border-[#1A1918] focus:bg-white rounded-xl px-3 py-2.5 text-[#1A1918] outline-none resize-none"
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={sendingMsg || !msgBody.trim()}
+            className="w-full py-3 rounded-xl bg-[#8B1E24] hover:bg-[#1A1918] text-white font-bold flex items-center justify-center gap-2 transition-colors disabled:opacity-50 cursor-pointer"
+          >
+            <Send className="w-4 h-4" />
+            <span>
+              {sendingMsg
+                ? 'Delivering...'
+                : msgMode === 'individual'
+                ? 'Send Personal Message'
+                : 'Dispatch Group Message'}
+            </span>
+          </button>
+        </form>
+      </div>
+
+      {/* Sent Messages History Ledger */}
+      <div className="lg:col-span-7 rounded-2xl bg-white border border-[#E6E2D8] overflow-hidden shadow-xs flex flex-col">
+        <div className="p-5 border-b border-[#EFECE4] flex items-center justify-between">
+          <div>
+            <h3 className="font-serif text-lg font-bold text-[#1A1918]">
+              Sent Admin Messages Ledger ({adminMessages.length})
+            </h3>
+            <p className="text-xs text-[#6B6760]">Audit of direct messages sent to clients and shopkeepers</p>
+          </div>
+          <button
+            onClick={fetchAdminMessages}
+            className="p-2 rounded-lg bg-[#FAF9F6] border border-[#E6E2D8] text-[#4B4843] hover:text-[#1A1918] cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loadingMessages ? 'animate-spin' : ''}`} />
+          </button>
+        </div>
+
+        <div className="divide-y divide-[#F1EFE9] max-h-[520px] overflow-y-auto">
+          {loadingMessages ? (
+            <div className="p-10 text-center text-xs text-[#8D877D]">Loading sent messages...</div>
+          ) : adminMessages.length === 0 ? (
+            <div className="p-10 text-center text-xs text-[#8D877D]">
+              No personal admin messages sent yet. Use the composer on the left to message any client or shopkeeper.
+            </div>
+          ) : (
+            adminMessages.map((m) => (
+              <div key={m.id} className="p-4 hover:bg-[#FAF9F6] transition-colors">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-bold text-sm text-[#1A1918]">{m.recipient_name}</span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                          m.recipient_role === 'dukandar'
+                            ? 'bg-[#FEF8E6] text-[#92400E] border-[#FDE68A]'
+                            : 'bg-[#F4F1EA] text-[#1A1918] border-[#E4DFD4]'
+                        }`}
+                      >
+                        {m.recipient_role === 'dukandar' ? 'Shopkeeper' : 'Client'}
+                      </span>
+                      {m.store_name && (
+                        <span className="text-[11px] font-medium text-[#8B6F3D]">· {m.store_name}</span>
+                      )}
+                    </div>
+                    <div className="text-xs font-bold text-[#8B1E24] mt-1">{m.subject}</div>
+                  </div>
+                  <span className="text-[11px] text-[#8D877D] whitespace-nowrap">
+                    {m.created_at ? new Date(m.created_at).toLocaleString('en-IN') : ''}
+                  </span>
+                </div>
+                <p className="text-xs text-[#3E3B36] mt-1.5 leading-relaxed bg-[#FAF9F6] p-2.5 rounded-lg border border-[#EFECE4]">
+                  {m.message}
+                </p>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
     </section>
   );
 
   const SidebarContent = () => (
-    <div className="flex flex-col h-full bg-slate-950 border-r border-slate-800/90 text-slate-200">
-      {/* Brand Header */}
-      <div className="p-5 border-b border-slate-800/80 flex items-center justify-between">
+    <div className="flex flex-col h-full bg-white border-r border-[#E6E2D8] text-[#1A1918]">
+      {/* Classical Brand Crest Header */}
+      <div className="p-5 border-b border-[#EFECE4] flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-purple-600 to-indigo-600 flex items-center justify-center text-white shadow-lg shadow-purple-600/30">
+          <div className="w-10 h-10 rounded-xl bg-[#1A1918] flex items-center justify-center text-[#F4C542] shadow-xs">
             <ShieldCheck className="w-5 h-5" />
           </div>
           <div>
             <div className="flex items-center gap-1.5">
-              <span className="text-base font-black text-white tracking-tight">LocalSetu</span>
-              <span className="px-1.5 py-0.5 text-[9px] font-extrabold uppercase rounded bg-purple-500/20 text-purple-300 border border-purple-500/30">
+              <span className="font-serif text-lg font-bold text-[#1A1918] tracking-tight">LocalSetu</span>
+              <span className="px-1.5 py-0.5 text-[9px] font-extrabold uppercase rounded bg-[#FDF1EF] text-[#8B1E24] border border-[#F3D2CE]">
                 Admin
               </span>
             </div>
-            <p className="text-[11px] text-slate-400 truncate max-w-[155px]">parthchauhan417418@gmail.com</p>
+            <p className="text-[11px] text-[#6B6760] truncate max-w-[155px]">parthchauhan417418@gmail.com</p>
           </div>
         </div>
         <button
           onClick={() => setMobileSidebarOpen(false)}
-          className="lg:hidden p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+          className="lg:hidden p-1.5 rounded-lg text-[#6B6760] hover:text-[#1A1918] hover:bg-[#FAF9F6]"
         >
           <X className="w-4 h-4" />
         </button>
       </div>
 
       <div className="flex-1 overflow-y-auto px-3 py-4 space-y-6">
-        {/* Dashboard Sections */}
         <div>
-          <p className="px-3 mb-2 text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
-            Admin Console
+          <p className="px-3 mb-2 text-[10px] font-extrabold uppercase tracking-[0.16em] text-[#8D877D]">
+            Governance Suite
           </p>
           <nav className="space-y-1">
             {dashboardNavItems.map((item) => {
@@ -1123,16 +1709,20 @@ export default function SuperadminPortal() {
                   }}
                   className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
                     isActive
-                      ? 'bg-purple-600/20 text-white border border-purple-500/40 shadow-sm'
-                      : 'text-slate-400 hover:text-white hover:bg-slate-900 border border-transparent'
+                      ? 'bg-[#1A1918] text-white shadow-xs'
+                      : 'text-[#4B4843] hover:text-[#1A1918] hover:bg-[#FAF9F6]'
                   }`}
                 >
                   <span className="flex items-center gap-2.5 truncate">
-                    <Icon className={`w-4 h-4 flex-shrink-0 ${isActive ? 'text-purple-400' : 'text-slate-500'}`} />
+                    <Icon className={`w-4 h-4 flex-shrink-0 ${isActive ? 'text-[#F4C542]' : 'text-[#8D877D]'}`} />
                     <span className="truncate">{item.label}</span>
                   </span>
                   {item.badge !== undefined && (
-                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${item.badgeTone}`}>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                        isActive ? 'bg-white/15 text-white border-transparent' : item.badgeTone
+                      }`}
+                    >
                       {item.badge}
                     </span>
                   )}
@@ -1145,10 +1735,10 @@ export default function SuperadminPortal() {
         {/* All App Page Routes Directory */}
         <div>
           <div className="px-3 mb-2 flex items-center justify-between">
-            <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+            <p className="text-[10px] font-extrabold uppercase tracking-[0.16em] text-[#8D877D]">
               All App Page Routes
             </p>
-            <span className="text-[10px] font-bold text-slate-500">{appPageRoutes.length}</span>
+            <span className="text-[10px] font-bold text-[#8D877D]">{appPageRoutes.length}</span>
           </div>
           <nav className="space-y-1">
             {appPageRoutes.map((route) => {
@@ -1162,20 +1752,20 @@ export default function SuperadminPortal() {
                   onClick={() => setMobileSidebarOpen(false)}
                   className={`group flex items-center justify-between px-3 py-2 rounded-xl text-xs transition-all ${
                     route.current
-                      ? 'bg-slate-900 text-purple-300 border border-slate-800 font-bold'
-                      : 'text-slate-400 hover:text-white hover:bg-slate-900/70'
+                      ? 'bg-[#FDF1EF] text-[#8B1E24] border border-[#F3D2CE] font-bold'
+                      : 'text-[#4B4843] hover:text-[#1A1918] hover:bg-[#FAF9F6]'
                   }`}
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <Icon className={`w-3.5 h-3.5 flex-shrink-0 ${route.current ? 'text-purple-400' : 'text-slate-500 group-hover:text-slate-300'}`} />
+                    <Icon className={`w-3.5 h-3.5 flex-shrink-0 ${route.current ? 'text-[#8B1E24]' : 'text-[#8D877D]'}`} />
                     <div className="min-w-0">
                       <div className="truncate font-semibold">{route.label}</div>
-                      <div className="text-[10px] font-mono text-slate-500 truncate">
+                      <div className="text-[10px] font-mono text-[#8D877D] truncate">
                         {route.displayPath || route.path}
                       </div>
                     </div>
                   </div>
-                  <span className="px-1.5 py-0.5 text-[9px] font-bold rounded bg-slate-800 text-slate-400 group-hover:text-white flex-shrink-0">
+                  <span className="px-1.5 py-0.5 text-[9px] font-bold rounded bg-[#F4F1EA] text-[#6B6760] flex-shrink-0">
                     {route.tag}
                   </span>
                 </Link>
@@ -1186,12 +1776,12 @@ export default function SuperadminPortal() {
       </div>
 
       {/* Footer Gateway & Sign Out */}
-      <div className="p-4 border-t border-slate-800/80 space-y-2.5 bg-slate-950">
-        <div className="flex items-center justify-between text-[11px] px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-800">
-          <span className="text-slate-400 font-medium">Razorpay Mode</span>
+      <div className="p-4 border-t border-[#EFECE4] space-y-2.5 bg-[#FAF9F6]">
+        <div className="flex items-center justify-between text-[11px] px-2.5 py-1.5 rounded-lg bg-white border border-[#E6E2D8]">
+          <span className="text-[#6B6760] font-medium">Razorpay Gateway</span>
           <span
             className={`font-extrabold uppercase ${
-              razorpayMode === 'sandbox' ? 'text-amber-400' : 'text-emerald-400'
+              razorpayMode === 'sandbox' ? 'text-[#B45309]' : 'text-[#047857]'
             }`}
           >
             {razorpayMode}
@@ -1202,7 +1792,7 @@ export default function SuperadminPortal() {
             await signOut();
             router.push('/superadmin-login');
           }}
-          className="w-full flex items-center justify-center gap-2 text-xs font-bold px-3 py-2 rounded-xl bg-slate-900 hover:bg-red-950/60 hover:text-red-300 text-slate-300 border border-slate-800 transition-colors cursor-pointer"
+          className="w-full flex items-center justify-center gap-2 text-xs font-bold px-3 py-2 rounded-xl bg-white hover:bg-[#FEF2F2] hover:text-[#991B1B] text-[#4B4843] border border-[#E6E2D8] transition-colors cursor-pointer"
         >
           <LogOut className="w-3.5 h-3.5" />
           <span>Sign Out Superadmin</span>
@@ -1212,68 +1802,73 @@ export default function SuperadminPortal() {
   );
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex">
-      {/* Toast Notice */}
+    <div className="min-h-screen bg-[#FAF9F6] text-[#1A1918] flex">
+      {/* Crisp Toast Notification */}
       {actionNotice && (
         <div
-          className={`fixed top-4 right-4 z-50 px-4 py-3 rounded-xl border shadow-2xl flex items-center gap-2.5 text-xs font-bold ${
+          className={`fixed top-4 right-4 z-50 px-4 py-3 rounded-xl border shadow-lg flex items-center gap-2.5 text-xs font-bold ${
             actionNotice.type === 'success'
-              ? 'bg-emerald-950/95 border-emerald-500/60 text-emerald-200'
-              : 'bg-red-950/95 border-red-500/60 text-red-200'
+              ? 'bg-white border-[#A7F3D0] text-[#065F46]'
+              : 'bg-white border-[#FECACA] text-[#991B1B]'
           }`}
         >
           {actionNotice.type === 'success' ? (
-            <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+            <CheckCircle2 className="w-4 h-4 text-[#047857]" />
           ) : (
-            <AlertCircle className="w-4 h-4 text-red-400" />
+            <AlertCircle className="w-4 h-4 text-[#DC2626]" />
           )}
           <span>{actionNotice.message}</span>
         </div>
       )}
 
-      {/* Desktop Fixed Sidebar */}
+      {/* Fixed White Sidebar */}
       <aside className="hidden lg:block w-72 flex-shrink-0 sticky top-0 h-screen">
         <SidebarContent />
       </aside>
 
-      {/* Mobile Drawer Sidebar */}
+      {/* Mobile Drawer */}
       {mobileSidebarOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
-          <div
-            className="fixed inset-0 bg-black/70 backdrop-blur-xs"
-            onClick={() => setMobileSidebarOpen(false)}
-          />
-          <aside className="relative w-72 max-w-[85vw] h-full z-10">
+          <div className="fixed inset-0 bg-[#1A1918]/40 backdrop-blur-xs" onClick={() => setMobileSidebarOpen(false)} />
+          <aside className="relative w-72 max-w-[85vw] h-full z-10 shadow-xl">
             <SidebarContent />
           </aside>
         </div>
       )}
 
       {/* Main Content Workspace */}
-      <div className="flex-1 min-w-0 flex flex-col bg-slate-900/50">
+      <div className="flex-1 min-w-0 flex flex-col">
         {/* Sticky Top Header */}
-        <header className="border-b border-slate-800 bg-slate-950/85 backdrop-blur sticky top-0 z-30 px-4 sm:px-6 py-4 flex items-center justify-between gap-3">
+        <header className="border-b border-[#E6E2D8] bg-white/95 backdrop-blur sticky top-0 z-30 px-4 sm:px-7 py-4 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <button
               onClick={() => setMobileSidebarOpen(true)}
-              className="lg:hidden p-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 hover:text-white"
+              className="lg:hidden p-2 rounded-xl bg-[#FAF9F6] border border-[#E6E2D8] text-[#1A1918]"
             >
               <Menu className="w-5 h-5" />
             </button>
             <div className="min-w-0">
-              <h1 className="text-base sm:text-lg font-black text-white truncate">
+              <h1 className="font-serif text-lg sm:text-2xl font-bold text-[#1A1918] truncate">
                 {sectionTitles[activeSection].title}
               </h1>
-              <p className="text-[11px] sm:text-xs text-slate-400 truncate">
+              <p className="text-[11px] sm:text-xs text-[#6B6760] truncate">
                 {sectionTitles[activeSection].subtitle}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 flex-shrink-0">
+          <div className="flex items-center gap-2 flex-shrink-0">
+            <button
+              onClick={() => setActiveSection('messages')}
+              className="hidden sm:flex items-center gap-1.5 text-xs font-bold px-3.5 py-2 rounded-xl bg-[#FDF1EF] hover:bg-[#8B1E24] hover:text-white text-[#8B1E24] border border-[#F3D2CE] transition-colors cursor-pointer"
+            >
+              <MessageSquare className="w-3.5 h-3.5" />
+              <span>Message User</span>
+            </button>
+
             <button
               onClick={() => setShowAddModal(true)}
-              className="flex items-center gap-1.5 text-xs font-bold px-3.5 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white shadow-md shadow-purple-600/20 transition-all cursor-pointer"
+              className="flex items-center gap-1.5 text-xs font-bold px-3.5 py-2 rounded-xl bg-[#1A1918] hover:bg-[#8B1E24] text-white transition-colors cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span className="hidden sm:inline">Add Store</span>
@@ -1281,136 +1876,135 @@ export default function SuperadminPortal() {
 
             <button
               onClick={refreshAllData}
-              title="Refresh Dashboard"
-              className="p-2 rounded-xl bg-slate-900 border border-slate-800 hover:bg-slate-800 text-slate-300 transition-colors cursor-pointer"
+              title="Refresh Data"
+              className="p-2 rounded-xl bg-[#FAF9F6] border border-[#E6E2D8] hover:border-[#1A1918] text-[#4B4843] transition-colors cursor-pointer"
             >
               <RefreshCw
-                className={`w-4 h-4 ${loadingStores || loadingSubs || loadingLogs ? 'animate-spin' : ''}`}
+                className={`w-4 h-4 ${
+                  loadingStores || loadingUsers || loadingSubs || loadingLogs ? 'animate-spin' : ''
+                }`}
               />
             </button>
           </div>
         </header>
 
-        <main className="p-4 sm:p-6 space-y-6 max-w-7xl w-full mx-auto">
-          {/* KPI Stat Cards */}
+        <main className="p-4 sm:p-7 space-y-6 max-w-7xl w-full mx-auto">
+          {/* Classical KPI Strip */}
           <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
             <button
               onClick={() => setActiveSection('stores')}
-              className="text-left p-5 rounded-2xl bg-slate-900/80 border border-slate-800 hover:border-purple-500/40 transition-all cursor-pointer"
+              className="text-left p-5 rounded-2xl bg-white border border-[#E6E2D8] hover:border-[#1A1918] transition-all shadow-xs cursor-pointer"
             >
               <div className="flex justify-between items-start">
                 <div>
-                  <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                    Total Stores (Cloud SQL)
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#6B6760]">
+                    Total Storefronts
                   </p>
-                  <h3 className="text-3xl font-black text-white mt-1">{stores.length}</h3>
-                  <span className="inline-flex items-center text-xs font-medium text-emerald-400 mt-2">
-                    {liveOpenCount} Live Open on Radar
+                  <h3 className="font-serif text-3xl font-bold text-[#1A1918] mt-1">{stores.length}</h3>
+                  <span className="inline-flex items-center text-xs font-semibold text-[#047857] mt-2">
+                    {liveOpenCount} Live Open · {verifiedCount} Verified
                   </span>
                 </div>
-                <div className="p-3 rounded-xl bg-purple-500/10 text-purple-400 border border-purple-500/20">
+                <div className="p-2.5 rounded-xl bg-[#F4F1EA] text-[#1A1918] border border-[#E4DFD4]">
                   <Store className="w-5 h-5" />
                 </div>
               </div>
             </button>
 
             <button
-              onClick={() => {
-                setSelectedFilter('verified');
-                setActiveSection('stores');
-              }}
-              className="text-left p-5 rounded-2xl bg-slate-900/80 border border-slate-800 hover:border-emerald-500/40 transition-all cursor-pointer"
+              onClick={() => setActiveSection('users')}
+              className="text-left p-5 rounded-2xl bg-white border border-[#E6E2D8] hover:border-[#1A1918] transition-all shadow-xs cursor-pointer"
             >
               <div className="flex justify-between items-start">
                 <div>
-                  <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                    Verified / KYC Stores
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#6B6760]">
+                    Clients &amp; Shopkeepers
                   </p>
-                  <h3 className="text-3xl font-black text-white mt-1">{verifiedCount}</h3>
-                  <span className="inline-flex items-center text-xs font-medium text-amber-400 mt-2">
-                    {pendingCount} Pending · {rejectedCount} Rejected
+                  <h3 className="font-serif text-3xl font-bold text-[#1A1918] mt-1">{users.length}</h3>
+                  <span className="inline-flex items-center text-xs font-semibold text-[#6B6760] mt-2">
+                    {customerUsersCount} Clients · {partnerUsersCount} Partners
                   </span>
                 </div>
-                <div className="p-3 rounded-xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                  <CheckCircle className="w-5 h-5" />
+                <div className="p-2.5 rounded-xl bg-[#FDF1EF] text-[#8B1E24] border border-[#F3D2CE]">
+                  <Users className="w-5 h-5" />
                 </div>
               </div>
             </button>
 
             <button
               onClick={() => setActiveSection('subscriptions')}
-              className="text-left p-5 rounded-2xl bg-slate-900/80 border border-slate-800 hover:border-amber-500/40 transition-all cursor-pointer"
+              className="text-left p-5 rounded-2xl bg-white border border-[#E6E2D8] hover:border-[#1A1918] transition-all shadow-xs cursor-pointer"
             >
               <div className="flex justify-between items-start">
                 <div>
-                  <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                    Active Paid Plans
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#6B6760]">
+                    Active Subscriptions
                   </p>
-                  <h3 className="text-3xl font-black text-white mt-1">{activePaidSubs.length}</h3>
-                  <span className="inline-flex items-center text-xs font-medium text-emerald-400 mt-2">
-                    ₹{totalRevenueInr.toLocaleString('en-IN')} Total Billed
+                  <h3 className="font-serif text-3xl font-bold text-[#1A1918] mt-1">{activePaidSubs.length}</h3>
+                  <span className="inline-flex items-center text-xs font-semibold text-[#047857] mt-2">
+                    ₹{totalRevenueInr.toLocaleString('en-IN')} Verified Revenue
                   </span>
                 </div>
-                <div className="p-3 rounded-xl bg-amber-500/10 text-amber-400 border border-amber-500/20">
+                <div className="p-2.5 rounded-xl bg-[#FEF8E6] text-[#B45309] border border-[#FDE68A]">
                   <Crown className="w-5 h-5" />
                 </div>
               </div>
             </button>
 
             <button
-              onClick={() => setActiveSection('payment_logs')}
-              className="text-left p-5 rounded-2xl bg-slate-900/80 border border-slate-800 hover:border-blue-500/40 transition-all cursor-pointer"
+              onClick={() => setActiveSection('messages')}
+              className="text-left p-5 rounded-2xl bg-white border border-[#E6E2D8] hover:border-[#1A1918] transition-all shadow-xs cursor-pointer"
             >
               <div className="flex justify-between items-start">
                 <div>
-                  <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                    Razorpay DB Logs
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#6B6760]">
+                    Direct Admin Messages
                   </p>
-                  <h3 className="text-3xl font-black text-white mt-1">{paymentLogs.length}</h3>
-                  <span className="inline-flex items-center text-xs font-medium text-blue-400 mt-2">
-                    {capturedLogsCount} Success · {failedLogsCount} Failed
+                  <h3 className="font-serif text-3xl font-bold text-[#1A1918] mt-1">{adminMessages.length}</h3>
+                  <span className="inline-flex items-center text-xs font-semibold text-[#8B1E24] mt-2">
+                    {capturedLogsCount} Paid Logs · {failedLogsCount} Failed
                   </span>
                 </div>
-                <div className="p-3 rounded-xl bg-blue-500/10 text-blue-400 border border-blue-500/20">
+                <div className="p-2.5 rounded-xl bg-[#ECFDF5] text-[#047857] border border-[#A7F3D0]">
                   <Activity className="w-5 h-5" />
                 </div>
               </div>
             </button>
           </section>
 
-          {/* Overview Analytics Strip when on Overview tab */}
+          {/* Overview Analytics + All Sections */}
           {activeSection === 'overview' && (
             <>
               <section className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                <div className="p-5 rounded-2xl bg-slate-900/70 border border-slate-800 space-y-4">
+                <div className="p-6 rounded-2xl bg-white border border-[#E6E2D8] space-y-4 shadow-xs">
                   <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                      <BarChart3 className="w-4 h-4 text-purple-400" />
+                    <h3 className="font-serif text-base font-bold text-[#1A1918] flex items-center gap-2">
+                      <BarChart3 className="w-4 h-4 text-[#8B1E24]" />
                       <span>Store Governance Breakdown</span>
                     </h3>
                     <button
                       onClick={() => setActiveSection('stores')}
-                      className="text-xs font-bold text-purple-400 hover:text-purple-300 flex items-center gap-1 cursor-pointer"
+                      className="text-xs font-bold text-[#8B1E24] hover:underline flex items-center gap-0.5 cursor-pointer"
                     >
                       Manage Stores <ChevronRight className="w-3.5 h-3.5" />
                     </button>
                   </div>
                   <div className="space-y-3 text-xs">
                     {[
-                      { label: 'Verified & Live', count: verifiedCount, color: 'bg-emerald-500' },
-                      { label: 'Pending Review', count: pendingCount, color: 'bg-amber-500' },
-                      { label: 'Rejected KYC', count: rejectedCount, color: 'bg-red-500' },
+                      { label: 'Verified & Live', count: verifiedCount, color: 'bg-[#047857]' },
+                      { label: 'Pending Review', count: pendingCount, color: 'bg-[#B45309]' },
+                      { label: 'Rejected KYC', count: rejectedCount, color: 'bg-[#DC2626]' },
                     ].map((row) => {
                       const pct = stores.length > 0 ? Math.round((row.count / stores.length) * 100) : 0;
                       return (
-                        <div key={row.label} className="space-y-1">
-                          <div className="flex justify-between text-slate-300 font-semibold">
+                        <div key={row.label} className="space-y-1.5">
+                          <div className="flex justify-between text-[#3E3B36] font-semibold">
                             <span>{row.label}</span>
                             <span>
                               {row.count} ({pct}%)
                             </span>
                           </div>
-                          <div className="h-2 rounded-full bg-slate-800 overflow-hidden">
+                          <div className="h-2 rounded-full bg-[#F1EFE9] overflow-hidden">
                             <div className={`h-full rounded-full ${row.color}`} style={{ width: `${pct}%` }} />
                           </div>
                         </div>
@@ -1419,28 +2013,30 @@ export default function SuperadminPortal() {
                   </div>
                 </div>
 
-                <div className="p-5 rounded-2xl bg-slate-900/70 border border-slate-800 space-y-4">
+                <div className="p-6 rounded-2xl bg-white border border-[#E6E2D8] space-y-4 shadow-xs">
                   <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                      <CreditCard className="w-4 h-4 text-blue-400" />
-                      <span>Razorpay Gateway &amp; Routes Quick Access</span>
+                    <h3 className="font-serif text-base font-bold text-[#1A1918] flex items-center gap-2">
+                      <Radio className="w-4 h-4 text-[#8B6F3D]" />
+                      <span>Account Control &amp; Quick Navigation</span>
                     </h3>
                     <button
-                      onClick={() => setActiveSection('payment_logs')}
-                      className="text-xs font-bold text-blue-400 hover:text-blue-300 flex items-center gap-1 cursor-pointer"
+                      onClick={() => setActiveSection('users')}
+                      className="text-xs font-bold text-[#8B1E24] hover:underline flex items-center gap-0.5 cursor-pointer"
                     >
-                      View Logs <ChevronRight className="w-3.5 h-3.5" />
+                      Accounts ({users.length}) <ChevronRight className="w-3.5 h-3.5" />
                     </button>
                   </div>
                   <div className="grid grid-cols-2 gap-3 text-xs">
-                    <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800">
-                      <div className="text-slate-400">Active Gateway Mode</div>
-                      <div className="font-black text-white mt-0.5 uppercase">{razorpayMode}</div>
+                    <div className="p-3.5 rounded-xl bg-[#FAF9F6] border border-[#EFECE4]">
+                      <div className="text-[#6B6760] font-medium">Deactivated Accounts</div>
+                      <div className="font-serif text-xl font-bold text-[#991B1B] mt-0.5">
+                        {deactivatedUsersCount} Users
+                      </div>
                     </div>
-                    <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800">
-                      <div className="text-slate-400">Trial / Pending Partners</div>
-                      <div className="font-black text-white mt-0.5">
-                        {subscriptions.length - activePaidSubs.length} Partners
+                    <div className="p-3.5 rounded-xl bg-[#FAF9F6] border border-[#EFECE4]">
+                      <div className="text-[#6B6760] font-medium">Pending Approvals</div>
+                      <div className="font-serif text-xl font-bold text-[#B45309] mt-0.5">
+                        {pendingSubs.length} Partners
                       </div>
                     </div>
                   </div>
@@ -1448,69 +2044,141 @@ export default function SuperadminPortal() {
                     <Link
                       href="/merchant"
                       target="_blank"
-                      className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 flex items-center gap-1.5"
+                      className="px-3.5 py-2 rounded-xl bg-[#FAF9F6] hover:bg-[#F4F1EA] border border-[#E6E2D8] text-xs font-bold text-[#1A1918] flex items-center gap-1.5"
                     >
-                      <Store className="w-3.5 h-3.5 text-purple-400" /> Open Merchant Studio
+                      <Store className="w-3.5 h-3.5 text-[#8B1E24]" /> Open Merchant Studio
                     </Link>
                     <Link
                       href="/explore"
                       target="_blank"
-                      className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 flex items-center gap-1.5"
+                      className="px-3.5 py-2 rounded-xl bg-[#FAF9F6] hover:bg-[#F4F1EA] border border-[#E6E2D8] text-xs font-bold text-[#1A1918] flex items-center gap-1.5"
                     >
-                      <Compass className="w-3.5 h-3.5 text-blue-400" /> Open Customer Radar
+                      <Compass className="w-3.5 h-3.5 text-[#8B6F3D]" /> Open Customer Radar
                     </Link>
                   </div>
                 </div>
               </section>
 
-              {renderStoresSection()}
+              {renderUsersSection()}
               {renderSubscriptionsSection()}
+              {renderMessagesSection()}
+              {renderStoresSection()}
               {renderPaymentLogsSection()}
-              {renderBroadcastSection()}
             </>
           )}
 
           {activeSection === 'stores' && renderStoresSection()}
+          {activeSection === 'users' && renderUsersSection()}
           {activeSection === 'subscriptions' && renderSubscriptionsSection()}
           {activeSection === 'payment_logs' && renderPaymentLogsSection()}
-          {activeSection === 'broadcast' && renderBroadcastSection()}
+          {activeSection === 'messages' && renderMessagesSection()}
         </main>
       </div>
 
+      {/* DEACTIVATE CONFIRMATION MODAL (Account or Subscription Plan) */}
+      {deactivateTarget && (
+        <div className="fixed inset-0 z-50 bg-[#1A1918]/45 backdrop-blur-xs flex items-center justify-center p-4">
+          <form
+            onSubmit={handleConfirmDeactivateModal}
+            className="bg-white border border-[#E6E2D8] rounded-2xl w-full max-w-md p-6 shadow-xl space-y-4"
+          >
+            <div className="flex items-center justify-between border-b border-[#EFECE4] pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-xl bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA]">
+                  <Ban className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-serif text-lg font-bold text-[#1A1918]">
+                    {deactivateTarget.kind === 'account' ? 'Deactivate User Account?' : 'Deactivate Subscription Plan?'}
+                  </h3>
+                  <p className="text-xs text-[#6B6760]">{deactivateTarget.label}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setDeactivateTarget(null);
+                  setDeactivateReason('');
+                }}
+                className="text-[#8D877D] hover:text-[#1A1918] cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="text-xs">
+              <label className="block font-bold text-[#4B4843] mb-1.5 uppercase tracking-wider text-[10px]">
+                Deactivation Reason (Shown to user)
+              </label>
+              <input
+                type="text"
+                value={deactivateReason}
+                onChange={(e) => setDeactivateReason(e.target.value)}
+                placeholder={
+                  deactivateTarget.kind === 'account'
+                    ? 'e.g. Policy violation or customer verification pending'
+                    : 'e.g. Plan suspended by Admin or payment disputed'
+                }
+                className="w-full bg-[#FAF9F6] border border-[#DDD7CB] focus:border-[#1A1918] focus:bg-white rounded-xl px-3 py-2.5 text-[#1A1918] outline-none"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setDeactivateTarget(null);
+                  setDeactivateReason('');
+                }}
+                className="px-4 py-2 rounded-xl bg-[#FAF9F6] border border-[#E6E2D8] text-[#4B4843] hover:text-[#1A1918] text-xs font-bold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-xl bg-[#DC2626] hover:bg-[#991B1B] text-white text-xs font-bold cursor-pointer"
+              >
+                Confirm Deactivate
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {/* CREATE MODAL: Add New Store */}
       {showAddModal && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-purple-500/40 rounded-2xl w-full max-w-lg p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-              <h3 className="text-base font-bold text-white flex items-center gap-2">
-                <Plus className="w-5 h-5 text-purple-400" />
-                <span>Add New Store to Marketplace</span>
+        <div className="fixed inset-0 z-50 bg-[#1A1918]/45 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-[#E6E2D8] rounded-2xl w-full max-w-lg p-6 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-[#EFECE4] pb-3">
+              <h3 className="font-serif text-lg font-bold text-[#1A1918] flex items-center gap-2">
+                <Plus className="w-5 h-5 text-[#8B1E24]" />
+                <span>Add New Storefront</span>
               </h3>
-              <button onClick={() => setShowAddModal(false)} className="text-slate-400 hover:text-white cursor-pointer">
+              <button onClick={() => setShowAddModal(false)} className="text-[#8D877D] hover:text-[#1A1918] cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             <form onSubmit={handleCreateStore} className="space-y-3 text-xs">
               <div>
-                <label className="block text-slate-300 font-bold mb-1">Store Name *</label>
+                <label className="block text-[#4B4843] font-bold mb-1">Store Name *</label>
                 <input
                   type="text"
                   required
                   value={newStore.store_name}
                   onChange={(e) => setNewStore({ ...newStore, store_name: e.target.value })}
                   placeholder="e.g. Anand Dairy & Sweets"
-                  className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white outline-none focus:border-purple-500 text-xs"
+                  className="w-full bg-[#FAF9F6] border border-[#DDD7CB] rounded-xl px-3 py-2 text-[#1A1918] outline-none focus:border-[#1A1918]"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-slate-300 font-bold mb-1">Category</label>
+                  <label className="block text-[#4B4843] font-bold mb-1">Category</label>
                   <select
                     value={newStore.category}
                     onChange={(e) => setNewStore({ ...newStore, category: e.target.value })}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white outline-none focus:border-purple-500 text-xs"
+                    className="w-full bg-[#FAF9F6] border border-[#DDD7CB] rounded-xl px-3 py-2 text-[#1A1918] outline-none focus:border-[#1A1918]"
                   >
                     <option value="Grocery & Kirana">Grocery &amp; Kirana</option>
                     <option value="Pharmacy & Medical">Pharmacy &amp; Medical</option>
@@ -1525,11 +2193,11 @@ export default function SuperadminPortal() {
                 </div>
 
                 <div>
-                  <label className="block text-slate-300 font-bold mb-1">Business Type</label>
+                  <label className="block text-[#4B4843] font-bold mb-1">Business Type</label>
                   <select
                     value={newStore.business_offering_type}
                     onChange={(e) => setNewStore({ ...newStore, business_offering_type: e.target.value })}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white outline-none focus:border-purple-500 text-xs"
+                    className="w-full bg-[#FAF9F6] border border-[#DDD7CB] rounded-xl px-3 py-2 text-[#1A1918] outline-none focus:border-[#1A1918]"
                   >
                     <option value="product_selling">Product Selling</option>
                     <option value="service_providing">Service Providing</option>
@@ -1539,55 +2207,55 @@ export default function SuperadminPortal() {
               </div>
 
               <div>
-                <label className="block text-slate-300 font-bold mb-1">Phone Contact</label>
+                <label className="block text-[#4B4843] font-bold mb-1">Phone Contact</label>
                 <input
                   type="text"
                   value={newStore.phone_contact}
                   onChange={(e) => setNewStore({ ...newStore, phone_contact: e.target.value })}
                   placeholder="e.g. 9811002233"
-                  className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white outline-none focus:border-purple-500 text-xs"
+                  className="w-full bg-[#FAF9F6] border border-[#DDD7CB] rounded-xl px-3 py-2 text-[#1A1918] outline-none focus:border-[#1A1918]"
                 />
               </div>
 
               <div>
-                <label className="block text-slate-300 font-bold mb-1">Address *</label>
+                <label className="block text-[#4B4843] font-bold mb-1">Address *</label>
                 <input
                   type="text"
                   required
                   value={newStore.address_line}
                   onChange={(e) => setNewStore({ ...newStore, address_line: e.target.value })}
                   placeholder="e.g. Shop 4, Main Market, Sector 12"
-                  className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white outline-none focus:border-purple-500 text-xs"
+                  className="w-full bg-[#FAF9F6] border border-[#DDD7CB] rounded-xl px-3 py-2 text-[#1A1918] outline-none focus:border-[#1A1918]"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-slate-300 font-bold mb-1">City</label>
+                  <label className="block text-[#4B4843] font-bold mb-1">City</label>
                   <input
                     type="text"
                     value={newStore.city}
                     onChange={(e) => setNewStore({ ...newStore, city: e.target.value })}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white outline-none focus:border-purple-500 text-xs"
+                    className="w-full bg-[#FAF9F6] border border-[#DDD7CB] rounded-xl px-3 py-2 text-[#1A1918] outline-none focus:border-[#1A1918]"
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-300 font-bold mb-1">Pincode</label>
+                  <label className="block text-[#4B4843] font-bold mb-1">Pincode</label>
                   <input
                     type="text"
                     value={newStore.pincode}
                     onChange={(e) => setNewStore({ ...newStore, pincode: e.target.value })}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white outline-none focus:border-purple-500 text-xs"
+                    className="w-full bg-[#FAF9F6] border border-[#DDD7CB] rounded-xl px-3 py-2 text-[#1A1918] outline-none focus:border-[#1A1918]"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-slate-300 font-bold mb-1">Initial Verification Status</label>
+                <label className="block text-[#4B4843] font-bold mb-1">Verification Status</label>
                 <select
                   value={newStore.verification_status}
                   onChange={(e) => setNewStore({ ...newStore, verification_status: e.target.value as any })}
-                  className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white outline-none focus:border-purple-500 text-xs"
+                  className="w-full bg-[#FAF9F6] border border-[#DDD7CB] rounded-xl px-3 py-2 text-[#1A1918] outline-none focus:border-[#1A1918]"
                 >
                   <option value="verified">Verified (Active immediately)</option>
                   <option value="pending">Pending KYC Review</option>
@@ -1599,14 +2267,14 @@ export default function SuperadminPortal() {
                 <button
                   type="button"
                   onClick={() => setShowAddModal(false)}
-                  className="px-4 py-2 rounded-lg bg-slate-800 text-slate-300 hover:bg-slate-700 font-bold cursor-pointer"
+                  className="px-4 py-2 rounded-xl bg-[#FAF9F6] border border-[#E6E2D8] text-[#4B4843] font-bold cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="px-4 py-2 rounded-lg bg-purple-600 hover:bg-purple-500 text-white font-bold disabled:opacity-50 cursor-pointer"
+                  className="px-4 py-2 rounded-xl bg-[#1A1918] hover:bg-[#8B1E24] text-white font-bold disabled:opacity-50 cursor-pointer"
                 >
                   {isSubmitting ? 'Saving...' : 'Save & Create'}
                 </button>
@@ -1618,11 +2286,11 @@ export default function SuperadminPortal() {
 
       {/* UPDATE MODAL: Edit Store */}
       {showEditModal && currentEditStore && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-purple-500/40 rounded-2xl w-full max-w-lg p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-              <h3 className="text-base font-bold text-white flex items-center gap-2">
-                <Edit className="w-5 h-5 text-purple-400" />
+        <div className="fixed inset-0 z-50 bg-[#1A1918]/45 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-[#E6E2D8] rounded-2xl w-full max-w-lg p-6 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-[#EFECE4] pb-3">
+              <h3 className="font-serif text-lg font-bold text-[#1A1918] flex items-center gap-2">
+                <Edit className="w-5 h-5 text-[#8B1E24]" />
                 <span>Edit Store: {currentEditStore.store_name}</span>
               </h3>
               <button
@@ -1630,7 +2298,7 @@ export default function SuperadminPortal() {
                   setShowEditModal(false);
                   setCurrentEditStore(null);
                 }}
-                className="text-slate-400 hover:text-white cursor-pointer"
+                className="text-[#8D877D] hover:text-[#1A1918] cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1638,23 +2306,23 @@ export default function SuperadminPortal() {
 
             <form onSubmit={handleSaveEditStore} className="space-y-3 text-xs">
               <div>
-                <label className="block text-slate-300 font-bold mb-1">Store Name</label>
+                <label className="block text-[#4B4843] font-bold mb-1">Store Name</label>
                 <input
                   type="text"
                   required
                   value={currentEditStore.store_name}
                   onChange={(e) => setCurrentEditStore({ ...currentEditStore, store_name: e.target.value })}
-                  className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white outline-none focus:border-purple-500 text-xs"
+                  className="w-full bg-[#FAF9F6] border border-[#DDD7CB] rounded-xl px-3 py-2 text-[#1A1918] outline-none focus:border-[#1A1918]"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-slate-300 font-bold mb-1">Category</label>
+                  <label className="block text-[#4B4843] font-bold mb-1">Category</label>
                   <select
                     value={currentEditStore.category}
                     onChange={(e) => setCurrentEditStore({ ...currentEditStore, category: e.target.value })}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white outline-none focus:border-purple-500 text-xs"
+                    className="w-full bg-[#FAF9F6] border border-[#DDD7CB] rounded-xl px-3 py-2 text-[#1A1918] outline-none focus:border-[#1A1918]"
                   >
                     <option value="Grocery & Kirana">Grocery &amp; Kirana</option>
                     <option value="Pharmacy & Medical">Pharmacy &amp; Medical</option>
@@ -1671,7 +2339,7 @@ export default function SuperadminPortal() {
                 </div>
 
                 <div>
-                  <label className="block text-slate-300 font-bold mb-1">Status</label>
+                  <label className="block text-[#4B4843] font-bold mb-1">Status</label>
                   <select
                     value={currentEditStore.verification_status}
                     onChange={(e) =>
@@ -1680,7 +2348,7 @@ export default function SuperadminPortal() {
                         verification_status: e.target.value as any,
                       })
                     }
-                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white outline-none focus:border-purple-500 text-xs"
+                    className="w-full bg-[#FAF9F6] border border-[#DDD7CB] rounded-xl px-3 py-2 text-[#1A1918] outline-none focus:border-[#1A1918]"
                   >
                     <option value="verified">Verified</option>
                     <option value="pending">Pending</option>
@@ -1690,42 +2358,42 @@ export default function SuperadminPortal() {
               </div>
 
               <div>
-                <label className="block text-slate-300 font-bold mb-1">Phone Contact</label>
+                <label className="block text-[#4B4843] font-bold mb-1">Phone Contact</label>
                 <input
                   type="text"
                   value={currentEditStore.phone_contact || ''}
                   onChange={(e) => setCurrentEditStore({ ...currentEditStore, phone_contact: e.target.value })}
-                  className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white outline-none focus:border-purple-500 text-xs"
+                  className="w-full bg-[#FAF9F6] border border-[#DDD7CB] rounded-xl px-3 py-2 text-[#1A1918] outline-none focus:border-[#1A1918]"
                 />
               </div>
 
               <div>
-                <label className="block text-slate-300 font-bold mb-1">Address</label>
+                <label className="block text-[#4B4843] font-bold mb-1">Address</label>
                 <input
                   type="text"
                   value={currentEditStore.address_line}
                   onChange={(e) => setCurrentEditStore({ ...currentEditStore, address_line: e.target.value })}
-                  className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white outline-none focus:border-purple-500 text-xs"
+                  className="w-full bg-[#FAF9F6] border border-[#DDD7CB] rounded-xl px-3 py-2 text-[#1A1918] outline-none focus:border-[#1A1918]"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-slate-300 font-bold mb-1">City</label>
+                  <label className="block text-[#4B4843] font-bold mb-1">City</label>
                   <input
                     type="text"
                     value={currentEditStore.city}
                     onChange={(e) => setCurrentEditStore({ ...currentEditStore, city: e.target.value })}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white outline-none focus:border-purple-500 text-xs"
+                    className="w-full bg-[#FAF9F6] border border-[#DDD7CB] rounded-xl px-3 py-2 text-[#1A1918] outline-none focus:border-[#1A1918]"
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-300 font-bold mb-1">Pincode</label>
+                  <label className="block text-[#4B4843] font-bold mb-1">Pincode</label>
                   <input
                     type="text"
                     value={currentEditStore.pincode}
                     onChange={(e) => setCurrentEditStore({ ...currentEditStore, pincode: e.target.value })}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white outline-none focus:border-purple-500 text-xs"
+                    className="w-full bg-[#FAF9F6] border border-[#DDD7CB] rounded-xl px-3 py-2 text-[#1A1918] outline-none focus:border-[#1A1918]"
                   />
                 </div>
               </div>
@@ -1736,10 +2404,10 @@ export default function SuperadminPortal() {
                   id="editLiveOpen"
                   checked={Boolean(currentEditStore.is_live_open)}
                   onChange={(e) => setCurrentEditStore({ ...currentEditStore, is_live_open: e.target.checked })}
-                  className="rounded text-purple-600 focus:ring-purple-500"
+                  className="rounded accent-[#8B1E24]"
                 />
-                <label htmlFor="editLiveOpen" className="text-slate-300 font-bold cursor-pointer">
-                  Counter is Currently Live Open on Radar
+                <label htmlFor="editLiveOpen" className="text-[#4B4843] font-bold cursor-pointer">
+                  Counter Currently Live Open on Radar
                 </label>
               </div>
 
@@ -1750,14 +2418,14 @@ export default function SuperadminPortal() {
                     setShowEditModal(false);
                     setCurrentEditStore(null);
                   }}
-                  className="px-4 py-2 rounded-lg bg-slate-800 text-slate-300 hover:bg-slate-700 font-bold cursor-pointer"
+                  className="px-4 py-2 rounded-xl bg-[#FAF9F6] border border-[#E6E2D8] text-[#4B4843] font-bold cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="px-4 py-2 rounded-lg bg-purple-600 hover:bg-purple-500 text-white font-bold disabled:opacity-50 cursor-pointer"
+                  className="px-4 py-2 rounded-xl bg-[#1A1918] hover:bg-[#8B1E24] text-white font-bold disabled:opacity-50 cursor-pointer"
                 >
                   {isSubmitting ? 'Updating...' : 'Save Changes'}
                 </button>
@@ -1767,30 +2435,30 @@ export default function SuperadminPortal() {
         </div>
       )}
 
-      {/* DELETE CONFIRMATION MODAL */}
+      {/* DELETE STORE MODAL */}
       {storeToDelete && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-red-500/40 rounded-2xl w-full max-w-md p-6 shadow-2xl space-y-4">
+        <div className="fixed inset-0 z-50 bg-[#1A1918]/45 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-[#FECACA] rounded-2xl w-full max-w-md p-6 shadow-xl space-y-4">
             <div className="flex items-center gap-3">
-              <div className="p-3 rounded-xl bg-red-500/20 text-red-400">
+              <div className="p-3 rounded-xl bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA]">
                 <Trash2 className="w-6 h-6" />
               </div>
               <div>
-                <h3 className="text-base font-bold text-white">Delete Store?</h3>
-                <p className="text-xs text-slate-400">This action is permanent and cannot be undone.</p>
+                <h3 className="font-serif text-lg font-bold text-[#1A1918]">Delete Storefront?</h3>
+                <p className="text-xs text-[#6B6760]">This action is permanent and cannot be undone.</p>
               </div>
             </div>
 
-            <p className="text-xs text-slate-300 bg-slate-950 p-3 rounded-xl border border-slate-800">
-              Are you sure you want to delete <strong className="text-white">{storeToDelete.store_name}</strong>? All
-              associated products and media will be removed from the platform.
+            <p className="text-xs text-[#4B4843] bg-[#FAF9F6] p-3 rounded-xl border border-[#EFECE4]">
+              Are you sure you want to delete <strong className="text-[#1A1918]">{storeToDelete.store_name}</strong>?
+              All associated products and media will be removed.
             </p>
 
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setStoreToDelete(null)}
-                className="px-4 py-2 rounded-lg bg-slate-800 text-slate-300 hover:bg-slate-700 text-xs font-bold cursor-pointer"
+                className="px-4 py-2 rounded-xl bg-[#FAF9F6] border border-[#E6E2D8] text-[#4B4843] text-xs font-bold cursor-pointer"
               >
                 Cancel
               </button>
@@ -1798,7 +2466,7 @@ export default function SuperadminPortal() {
                 type="button"
                 disabled={isSubmitting}
                 onClick={handleDeleteStore}
-                className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
+                className="px-4 py-2 rounded-xl bg-[#DC2626] hover:bg-[#991B1B] text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
               >
                 {isSubmitting ? 'Deleting...' : 'Yes, Delete Store'}
               </button>

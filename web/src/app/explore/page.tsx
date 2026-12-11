@@ -235,13 +235,14 @@ function ExploreContent() {
     };
   }, [selectedCategory, searchQuery, userLocation.lat, userLocation.lng]);
 
-  // Real-time Socket.io listener for Live Store Open/Closed status changes
+  // Real-time Socket.io listener for Live Store Open/Closed status & Admin personal notices
   useEffect(() => {
     let socket: any = null;
     async function initRadarSocket() {
       try {
         socket = await getSocket();
         socket.emit('join_radar');
+        if (user?.id) socket.emit('join_user', user.id);
         socket.on('store_status_changed', (data: any) => {
           const changedStoreId = String(data.storeId || data.store_id || '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
           const nextStatus = Boolean(data.is_live_open !== undefined ? data.is_live_open : data.isLiveOpen);
@@ -259,6 +260,16 @@ function ExploreContent() {
             })
           );
         });
+        socket.on('admin_direct_message', (rec: any) => {
+          if (rec?.message) {
+            showToast('info', `Admin Notice (${rec.subject || 'Direct'}): ${rec.message}`);
+          }
+        });
+        socket.on('account_deactivated', async (ev: any) => {
+          showToast('error', ev?.reason || 'Your account was deactivated by Platform Admin.');
+          await signOut();
+          router.replace('/login');
+        });
       } catch (err) {
         console.warn('Radar socket listener note:', err);
       }
@@ -267,9 +278,11 @@ function ExploreContent() {
     return () => {
       if (socket) {
         socket.off('store_status_changed');
+        socket.off('admin_direct_message');
+        socket.off('account_deactivated');
       }
     };
-  }, []);
+  }, [user?.id]);
 
   // Handle Category Pill Click & update URL param
   const handleCategoryClick = (categoryName: string) => {

@@ -1,8 +1,16 @@
 import type { Metadata } from 'next';
+import { Nunito } from 'next/font/google';
 import './globals.css';
 import { AuthProvider } from '@/context/AuthContext';
 import { ToastProvider } from '@/context/ToastContext';
 import ReactQueryProvider from '@/components/ReactQueryProvider';
+
+const nunito = Nunito({
+  subsets: ['latin'],
+  weight: ['400', '500', '600', '700', '800', '900'],
+  variable: '--font-nunito',
+  display: 'swap',
+});
 
 export const metadata: Metadata = {
   title: 'Dukan Bari | Hyperlocal Store Discovery & Live Merchant Platform',
@@ -15,8 +23,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en">
-      <body className="antialiased selection:bg-brand-500 selection:text-white">
+    <html lang="en" className={nunito.variable}>
+      <body className={`${nunito.className} font-sans antialiased selection:bg-brand-500 selection:text-white`}>
         <ReactQueryProvider>
           <ToastProvider>
             <AuthProvider>

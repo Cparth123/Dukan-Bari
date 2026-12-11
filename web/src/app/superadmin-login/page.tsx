@@ -2,7 +2,8 @@
 
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { ShieldCheck, Lock, Mail, ArrowRight, AlertCircle, KeyRound, CheckCircle2 } from 'lucide-react';
+import Link from 'next/link';
+import { ShieldCheck, Lock, Mail, ArrowRight, AlertCircle, KeyRound, CheckCircle2, ArrowLeft } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 
 export default function SuperadminLoginPage() {
@@ -31,7 +32,7 @@ export default function SuperadminLoginPage() {
       setSuccess(true);
       setTimeout(() => {
         router.push('/admin');
-      }, 700);
+      }, 650);
     } catch (err: any) {
       setError(err?.message || 'Superadmin authentication failed');
       setLoading(false);
@@ -39,48 +40,58 @@ export default function SuperadminLoginPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#0b0f19] text-slate-100 flex items-center justify-center p-4 relative overflow-hidden">
-      {/* Background radial glow */}
-      <div className="absolute top-1/4 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[600px] bg-purple-600/10 rounded-full blur-[140px] pointer-events-none" />
-      <div className="absolute bottom-10 right-10 w-[300px] h-[300px] bg-indigo-600/10 rounded-full blur-[100px] pointer-events-none" />
+    <div className="min-h-screen bg-[#FAF9F6] text-[#1A1918] flex items-center justify-center p-4 relative">
+      {/* Subtle Classical Architectural Texture */}
+      <div
+        className="absolute inset-0 pointer-events-none opacity-40"
+        style={{
+          backgroundImage: 'radial-gradient(#D8D3C8 1px, transparent 1px)',
+          backgroundSize: '24px 24px',
+        }}
+      />
 
       <div className="w-full max-w-md relative z-10">
-        {/* Security Header Banner */}
-        <div className="text-center mb-8">
-          <div className="inline-flex p-3 rounded-2xl bg-purple-500/10 border border-purple-500/30 text-purple-400 mb-4 shadow-lg shadow-purple-900/30">
-            <ShieldCheck className="w-9 h-9" />
+        {/* Classical Crest Header */}
+        <div className="text-center mb-7">
+          <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-white border border-[#E4DFD4] shadow-sm text-[#8B1E24] mb-4">
+            <ShieldCheck className="w-7 h-7" />
           </div>
-          <h1 className="text-2xl font-black text-white tracking-tight">Superadmin Gateway</h1>
-          <p className="text-xs text-slate-400 mt-1.5 flex items-center justify-center gap-1.5">
-            <Lock className="w-3.5 h-3.5 text-purple-400" />
-            <span>Restricted Platform Operations Access</span>
+          <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-[#8B6F3D] mb-1">
+            LocalSetu Governance
+          </p>
+          <h1 className="font-serif text-3xl font-bold text-[#1A1918] tracking-tight">
+            Superadmin Gateway
+          </h1>
+          <p className="text-xs text-[#6E6A63] mt-1.5 flex items-center justify-center gap-1.5">
+            <Lock className="w-3.5 h-3.5 text-[#8B1E24]" />
+            <span>Restricted Executive Administration Access</span>
           </p>
         </div>
 
-        {/* Login Card */}
-        <div className="bg-slate-900/90 border border-purple-500/30 rounded-2xl p-6 sm:p-8 shadow-2xl backdrop-blur-xl">
-          <div className="mb-6 p-3 rounded-xl bg-purple-950/40 border border-purple-800/40 flex items-center gap-2.5 text-xs text-purple-300">
-            <KeyRound className="w-4 h-4 text-purple-400 flex-shrink-0" />
-            <span>Authorized credentials required. Superadmin access is strictly logged & audited.</span>
+        {/* Crisp Pure White Classical Card */}
+        <div className="bg-white border border-[#E5E0D5] rounded-2xl p-6 sm:p-8 shadow-[0_14px_40px_-15px_rgba(26,25,24,0.12)]">
+          <div className="mb-6 p-3.5 rounded-xl bg-[#FBF9F4] border border-[#EAE4D7] flex items-center gap-2.5 text-xs text-[#59554E]">
+            <KeyRound className="w-4 h-4 text-[#8B6F3D] flex-shrink-0" />
+            <span>Authorized superadmin credentials required. All governance actions are audited.</span>
           </div>
 
           {error && (
-            <div className="mb-5 p-3 rounded-xl bg-red-950/60 border border-red-500/40 flex items-center gap-2.5 text-xs text-red-300 animate-shake">
-              <AlertCircle className="w-4 h-4 text-red-400 flex-shrink-0" />
+            <div className="mb-5 p-3.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] flex items-center gap-2.5 text-xs text-[#991B1B] font-medium">
+              <AlertCircle className="w-4 h-4 text-[#DC2626] flex-shrink-0" />
               <span>{error}</span>
             </div>
           )}
 
           {success && (
-            <div className="mb-5 p-3 rounded-xl bg-emerald-950/60 border border-emerald-500/40 flex items-center gap-2.5 text-xs text-emerald-300">
-              <CheckCircle2 className="w-4 h-4 text-emerald-400 flex-shrink-0" />
-              <span>Authorized! Redirecting to Superadmin Portal...</span>
+            <div className="mb-5 p-3.5 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] flex items-center gap-2.5 text-xs text-[#065F46] font-medium">
+              <CheckCircle2 className="w-4 h-4 text-[#059669] flex-shrink-0" />
+              <span>Authorized! Opening Executive Console...</span>
             </div>
           )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label className="block text-xs font-bold text-slate-300 mb-1.5 uppercase tracking-wider">
+              <label className="block text-[11px] font-bold text-[#4B4843] mb-1.5 uppercase tracking-wider">
                 Superadmin Email
               </label>
               <div className="relative">
@@ -90,14 +101,14 @@ export default function SuperadminLoginPage() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="superadmin@domain.com"
-                  className="w-full bg-slate-950/80 border border-slate-700 focus:border-purple-500 focus:ring-1 focus:ring-purple-500 text-white text-sm rounded-xl px-4 py-2.5 pl-10 placeholder-slate-500 transition-all outline-none"
+                  className="w-full bg-[#FAFAF8] border border-[#DDD7CB] focus:border-[#1A1918] focus:bg-white focus:ring-1 focus:ring-[#1A1918] text-[#1A1918] text-sm rounded-xl px-4 py-2.5 pl-10 placeholder-[#A59F95] transition-all outline-none"
                 />
-                <Mail className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
+                <Mail className="w-4 h-4 text-[#8D877D] absolute left-3.5 top-3" />
               </div>
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-300 mb-1.5 uppercase tracking-wider">
+              <label className="block text-[11px] font-bold text-[#4B4843] mb-1.5 uppercase tracking-wider">
                 Security Password
               </label>
               <div className="relative">
@@ -107,31 +118,34 @@ export default function SuperadminLoginPage() {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••••••"
-                  className="w-full bg-slate-950/80 border border-slate-700 focus:border-purple-500 focus:ring-1 focus:ring-purple-500 text-white text-sm rounded-xl px-4 py-2.5 pl-10 placeholder-slate-500 transition-all outline-none"
+                  className="w-full bg-[#FAFAF8] border border-[#DDD7CB] focus:border-[#1A1918] focus:bg-white focus:ring-1 focus:ring-[#1A1918] text-[#1A1918] text-sm rounded-xl px-4 py-2.5 pl-10 placeholder-[#A59F95] transition-all outline-none"
                 />
-                <Lock className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
+                <Lock className="w-4 h-4 text-[#8D877D] absolute left-3.5 top-3" />
               </div>
             </div>
 
             <button
               type="submit"
               disabled={loading || success}
-              className="w-full mt-2 py-3 px-4 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-lg shadow-purple-600/30 transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+              className="w-full mt-2 py-3 px-4 rounded-xl bg-[#1A1918] hover:bg-[#8B1E24] text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-sm transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
               {loading ? (
                 <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
               ) : (
                 <>
-                  <span>Verify & Unlock Portal</span>
+                  <span>Verify &amp; Unlock Console</span>
                   <ArrowRight className="w-4 h-4" />
                 </>
               )}
             </button>
           </form>
-        </div>
 
-        <div className="text-center mt-6 text-xs text-slate-500">
-          <span>Dukan Bari Plus Platform Security · Dedicated Host Session</span>
+          <div className="mt-5 pt-4 border-t border-[#EFECE4] flex items-center justify-between text-xs text-[#6E6A63]">
+            <Link href="/explore" className="inline-flex items-center gap-1 hover:text-[#1A1918] font-medium">
+              <ArrowLeft className="w-3.5 h-3.5" /> Marketplace
+            </Link>
+            <span className="font-mono text-[11px] text-[#8D877D]">LocalSetu Executive Auth</span>
+          </div>
         </div>
       </div>
     </div>
