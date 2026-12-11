@@ -84,6 +84,13 @@ export async function GET(request: Request) {
         latitude: lat,
         longitude: lng,
         banner_url: store.banner_url || '/gupta-store.jpg',
+        verification_status:
+          store.verification_status ||
+          (store.is_verified === false ? 'pending' : 'verified'),
+        is_verified:
+          store.verification_status !== undefined
+            ? store.verification_status === 'verified'
+            : store.is_verified !== false,
         products: store.products || [],
       };
     });

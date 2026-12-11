@@ -11,8 +11,10 @@ export async function POST(request: Request) {
 
     const cleanInputEmail = (email || '').trim().toLowerCase();
     const cleanExpectedEmail = expectedEmail.trim().toLowerCase();
+    const cleanInputPassword = String(password || '').trim();
+    const cleanExpectedPassword = String(expectedPassword).trim();
 
-    if (cleanInputEmail === cleanExpectedEmail && password === expectedPassword) {
+    if (cleanInputEmail === cleanExpectedEmail && cleanInputPassword === cleanExpectedPassword) {
       const sessionPayload = {
         id: 'superadmin_parth_root',
         email: expectedEmail,
