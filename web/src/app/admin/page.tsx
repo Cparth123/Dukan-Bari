@@ -44,6 +44,9 @@ import {
   UserCheck,
   Ban,
   Mail,
+  Package,
+  AlertTriangle,
+  Power,
 } from 'lucide-react';
 
 interface RealStore {
@@ -65,6 +68,9 @@ interface RealStore {
   phone?: string;
   whatsapp_number?: string;
   verification_status: 'pending' | 'verified' | 'rejected';
+  banner_url?: string | null;
+  logo_url?: string | null;
+  owner_avatar?: string | null;
   created_at?: string;
   products?: any[];
 }
@@ -83,6 +89,8 @@ interface PlatformUser {
   store_id?: string | null;
   store_name?: string | null;
   store_category?: string | null;
+  store_logo_url?: string | null;
+  store_banner_url?: string | null;
   is_live_open?: boolean | null;
   subscription_status?: string | null;
   plan_name?: string | null;
@@ -101,7 +109,7 @@ interface AdminMessageItem {
   created_at: string;
 }
 
-type AdminSection = 'overview' | 'stores' | 'users' | 'subscriptions' | 'payment_logs' | 'messages';
+type AdminSection = 'overview' | 'stores' | 'products' | 'users' | 'subscriptions' | 'payment_logs' | 'messages';
 
 export default function SuperadminPortal() {
   const { profile, role, loading: authLoading, signOut } = useAuth();
@@ -146,9 +154,16 @@ export default function SuperadminPortal() {
   const [msgBody, setMsgBody] = useState('');
   const [sendingMsg, setSendingMsg] = useState(false);
 
-  // Reason Modal (Account Deactivation or Plan Deactivation)
+  // Product Listings Moderation state
+  const [adminProducts, setAdminProducts] = useState<any[]>([]);
+  const [loadingProducts, setLoadingProducts] = useState(true);
+  const [productFilter, setProductFilter] = useState<'all' | 'active' | 'warned' | 'deactivated' | 'banned'>('all');
+  const [productSearch, setProductSearch] = useState('');
+  const [moderatingProductId, setModeratingProductId] = useState<string | null>(null);
+
+  // Reason Modal (Account Deactivation, Plan Deactivation, or Product Moderation)
   const [deactivateTarget, setDeactivateTarget] = useState<{
-    kind: 'account' | 'plan';
+    kind: 'account' | 'plan' | 'product_warn' | 'product_deactivate' | 'product_ban';
     userId: string;
     label: string;
   } | null>(null);
@@ -159,6 +174,7 @@ export default function SuperadminPortal() {
   const [showEditModal, setShowEditModal] = useState(false);
   const [currentEditStore, setCurrentEditStore] = useState<RealStore | null>(null);
   const [storeToDelete, setStoreToDelete] = useState<RealStore | null>(null);
+  const [mediaPreview, setMediaPreview] = useState<{ url: string; title: string; subtitle?: string } | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [actionNotice, setActionNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
@@ -212,10 +228,74 @@ export default function SuperadminPortal() {
 
   const refreshAllData = () => {
     fetchStores();
+    fetchAdminProducts();
     fetchUsers();
     fetchSubscriptions();
     fetchPaymentLogs();
     fetchAdminMessages();
+  };
+
+  const fetchAdminProducts = async () => {
+    setLoadingProducts(true);
+    try {
+      const res = await fetch('/api/admin/products', { cache: 'no-store', headers: getAuthHeaders() });
+      const data = await res.json();
+      if (data.success && Array.isArray(data.products)) {
+        setAdminProducts(data.products);
+      }
+    } catch {
+      // Non-fatal
+    } finally {
+      setLoadingProducts(false);
+    }
+  };
+
+  const handleModerateProduct = async (
+    productId: string,
+    action: 'warn' | 'deactivate' | 'ban' | 'activate',
+    reason?: string
+  ) => {
+    setModeratingProductId(productId);
+    try {
+      const res = await fetch('/api/admin/products', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ productId, action, reason }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        showToast('success', data.message || `Product listing updated (${action})`);
+        fetchAdminProducts();
+        fetchAdminMessages();
+      } else {
+        showToast('error', data.error || 'Could not update product listing');
+      }
+    } catch (err: any) {
+      showToast('error', err.message || 'Moderation failed');
+    } finally {
+      setModeratingProductId(null);
+    }
+  };
+
+  const handleDeleteAdminProduct = async (productId: string, name: string) => {
+    setModeratingProductId(productId);
+    try {
+      const res = await fetch(`/api/admin/products?id=${encodeURIComponent(productId)}`, {
+        method: 'DELETE',
+        headers: getAuthHeaders(),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        showToast('success', data.message || `Deleted "${name}"`);
+        setAdminProducts((prev) => prev.filter((p) => p.id !== productId));
+      } else {
+        showToast('error', data.error || 'Delete failed');
+      }
+    } catch (err: any) {
+      showToast('error', err.message || 'Delete failed');
+    } finally {
+      setModeratingProductId(null);
+    }
   };
 
   const fetchStores = async () => {
@@ -390,8 +470,14 @@ export default function SuperadminPortal() {
     setDeactivateReason('');
     if (kind === 'account') {
       await handleToggleUserAccount(userId, 'deactivate', reason || 'Suspended by Platform Superadmin');
-    } else {
+    } else if (kind === 'plan') {
       await handleDeactivatePlan(userId, reason || 'Plan suspended by Platform Superadmin');
+    } else if (kind === 'product_warn') {
+      await handleModerateProduct(userId, 'warn', reason || 'Please review product price, photo, and policy compliance.');
+    } else if (kind === 'product_deactivate') {
+      await handleModerateProduct(userId, 'deactivate', reason || 'Product temporarily deactivated by Admin review.');
+    } else if (kind === 'product_ban') {
+      await handleModerateProduct(userId, 'ban', reason || 'Product permanently banned for violating marketplace policy.');
     }
   };
 
@@ -682,6 +768,23 @@ export default function SuperadminPortal() {
     recipientFilter === 'all' ? true : u.role === recipientFilter
   );
 
+  const flaggedProductsCount = adminProducts.filter(
+    (p) => p.moderation_status && p.moderation_status !== 'active'
+  ).length;
+
+  const filteredAdminProducts = adminProducts.filter((p) => {
+    const status = p.moderation_status || 'active';
+    const matchesStatus = productFilter === 'all' ? true : status === productFilter;
+    const q = productSearch.trim().toLowerCase();
+    const matchesQ =
+      !q ||
+      (p.name || '').toLowerCase().includes(q) ||
+      (p.category || '').toLowerCase().includes(q) ||
+      (p.store_name || '').toLowerCase().includes(q) ||
+      (p.owner_name || '').toLowerCase().includes(q);
+    return matchesStatus && matchesQ;
+  });
+
   const dashboardNavItems: Array<{
     id: AdminSection;
     label: string;
@@ -696,6 +799,16 @@ export default function SuperadminPortal() {
       icon: Store,
       badge: stores.length,
       badgeTone: 'bg-[#F4F1EA] text-[#1A1918] border border-[#E4DFD4]',
+    },
+    {
+      id: 'products',
+      label: 'Product Listings & Ban',
+      icon: Package,
+      badge: flaggedProductsCount > 0 ? `${flaggedProductsCount} flagged` : adminProducts.length,
+      badgeTone:
+        flaggedProductsCount > 0
+          ? 'bg-[#FEF2F2] text-[#991B1B] border border-[#FECACA]'
+          : 'bg-[#F4F1EA] text-[#1A1918] border border-[#E4DFD4]',
     },
     {
       id: 'users',
@@ -761,6 +874,10 @@ export default function SuperadminPortal() {
     stores: {
       title: 'Storefront Directory & CRUD',
       subtitle: 'Create, inspect, verify KYC status, toggle live radar, or remove storefronts permanently',
+    },
+    products: {
+      title: 'Shopkeeper Product Listings Moderation',
+      subtitle: 'Ban prohibited products, deactivate unverified items, restore listings, or dispatch warnings to Shopkeepers',
     },
     users: {
       title: 'Client & Shopkeeper Accounts',
@@ -851,24 +968,74 @@ export default function SuperadminPortal() {
                 </td>
               </tr>
             ) : (
-              filteredStores.map((store) => (
+              filteredStores.map((store) => {
+                const ownerUser = store.owner_id ? users.find((u) => String(u.id) === String(store.owner_id)) : undefined;
+                const bannerSrc = store.banner_url && !store.banner_url.startsWith('/gupta-store') ? store.banner_url : ownerUser?.store_banner_url || store.banner_url || '';
+                const logoSrc = store.logo_url || ownerUser?.store_logo_url || '';
+                const ownerDp = store.owner_avatar || ownerUser?.avatar_url || logoSrc || '';
+                return (
                 <tr key={store.id} className="hover:bg-[#FAF9F6] transition-colors">
                   <td className="px-6 py-4">
-                    <div className="font-bold text-[#1A1918] flex items-center gap-1.5">
-                      <span>{store.store_name}</span>
-                      <a
-                        href={`/store/${store.id}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        title="Open Public Page"
-                        className="text-[#8D877D] hover:text-[#8B1E24]"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" />
-                      </a>
+                    <div className="flex items-center gap-3">
+                      <div className="relative flex-shrink-0 flex items-center gap-1.5">
+                        {bannerSrc ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setMediaPreview({
+                                url: bannerSrc,
+                                title: `${store.store_name} — Store Banner`,
+                                subtitle: store.category,
+                              })
+                            }
+                            title="View Store Banner"
+                            className="w-16 h-11 rounded-lg overflow-hidden border border-[#E4DFD4] bg-[#F4F1EA] cursor-pointer hover:ring-2 hover:ring-[#8B1E24] transition"
+                          >
+                            <img src={bannerSrc} alt={store.store_name} className="w-full h-full object-cover" />
+                          </button>
+                        ) : (
+                          <div className="w-16 h-11 rounded-lg border border-dashed border-[#DDD7CB] bg-[#FAF9F6] flex items-center justify-center text-[10px] font-bold text-[#9B958C]">
+                            Banner
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            ownerDp &&
+                            setMediaPreview({
+                              url: ownerDp,
+                              title: ownerUser?.full_name || store.store_name,
+                              subtitle: logoSrc && ownerDp === logoSrc ? 'Shopkeeper Store DP / Logo' : 'Shopkeeper Profile DP',
+                            })
+                          }
+                          title={ownerDp ? 'View Shopkeeper DP / Store Logo' : 'No DP uploaded'}
+                          className="w-10 h-10 rounded-full overflow-hidden border-2 border-white shadow-sm bg-[#1A1918] text-white flex items-center justify-center text-xs font-bold flex-shrink-0 cursor-pointer"
+                        >
+                          {ownerDp ? (
+                            <img src={ownerDp} alt="Shopkeeper DP" className="w-full h-full object-cover" />
+                          ) : (
+                            (store.store_name || 'S')[0].toUpperCase()
+                          )}
+                        </button>
+                      </div>
+                      <div>
+                        <div className="font-bold text-[#1A1918] flex items-center gap-1.5">
+                          <span>{store.store_name}</span>
+                          <a
+                            href={`/store/${store.id}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title="Open Public Page"
+                            className="text-[#8D877D] hover:text-[#8B1E24]"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </a>
+                        </div>
+                        <span className="text-xs text-[#8B6F3D] font-semibold">
+                          {store.category} · {store.products?.length || 0} items
+                        </span>
+                      </div>
                     </div>
-                    <span className="text-xs text-[#8B6F3D] font-semibold">
-                      {store.category} · {store.products?.length || 0} items
-                    </span>
                   </td>
 
                   <td className="px-6 py-4">
@@ -952,7 +1119,8 @@ export default function SuperadminPortal() {
                     </div>
                   </td>
                 </tr>
-              ))
+              );
+              })
             )}
           </tbody>
         </table>
@@ -1039,14 +1207,41 @@ export default function SuperadminPortal() {
               filteredUsers.map((u) => {
                 const isUpdating = updatingUserId === u.id;
                 const isPartner = u.role === 'dukandar';
+                const linkedStore = isPartner ? stores.find((s) => String(s.owner_id) === String(u.id)) : undefined;
+                const userDp = u.avatar_url || (isPartner ? u.store_logo_url || linkedStore?.logo_url : null) || null;
+                const storeBanner = u.store_banner_url || (linkedStore?.banner_url && !linkedStore.banner_url.startsWith('/gupta-store') ? linkedStore.banner_url : null) || null;
+                const storeLogo = u.store_logo_url || linkedStore?.logo_url || null;
                 return (
                   <tr
                     key={u.id}
                     className={`hover:bg-[#FAF9F6] transition-colors ${u.is_active === false ? 'bg-[#FEF2F2]/40' : ''}`}
                   >
                     <td className="px-6 py-4">
-                      <div className="font-bold text-[#1A1918]">{u.full_name}</div>
-                      <div className="text-[11px] font-mono text-[#8D877D]">ID: {u.id.slice(0, 14)}...</div>
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            userDp &&
+                            setMediaPreview({
+                              url: userDp,
+                              title: u.full_name || 'User DP',
+                              subtitle: isPartner ? 'Shopkeeper Profile DP' : 'Customer Profile DP',
+                            })
+                          }
+                          title={userDp ? 'Click to view DP' : 'No DP'}
+                          className="w-10 h-10 rounded-full overflow-hidden border border-[#E4DFD4] bg-[#F4F1EA] flex items-center justify-center text-xs font-bold text-[#1A1918] flex-shrink-0 cursor-pointer"
+                        >
+                          {userDp ? (
+                            <img src={userDp} alt={u.full_name} className="w-full h-full object-cover" />
+                          ) : (
+                            (u.full_name || 'U')[0].toUpperCase()
+                          )}
+                        </button>
+                        <div>
+                          <div className="font-bold text-[#1A1918]">{u.full_name}</div>
+                          <div className="text-[11px] font-mono text-[#8D877D]">ID: {u.id.slice(0, 14)}...</div>
+                        </div>
+                      </div>
                     </td>
 
                     <td className="px-6 py-4">
@@ -1060,7 +1255,41 @@ export default function SuperadminPortal() {
                         {isPartner ? 'Shopkeeper (Partner)' : 'Client (Customer)'}
                       </span>
                       {u.store_name && (
-                        <div className="text-xs font-semibold text-[#8B6F3D] mt-1">{u.store_name}</div>
+                        <div className="mt-1.5 flex items-center gap-2">
+                          {storeBanner && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setMediaPreview({
+                                  url: storeBanner,
+                                  title: `${u.store_name} — Banner`,
+                                  subtitle: u.full_name,
+                                })
+                              }
+                              title="View Store Banner"
+                              className="w-11 h-7 rounded overflow-hidden border border-[#E4DFD4] cursor-pointer"
+                            >
+                              <img src={storeBanner} alt="Banner" className="w-full h-full object-cover" />
+                            </button>
+                          )}
+                          {storeLogo && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setMediaPreview({
+                                  url: storeLogo,
+                                  title: `${u.store_name} — Logo / DP`,
+                                  subtitle: u.full_name,
+                                })
+                              }
+                              title="View Store Logo"
+                              className="w-7 h-7 rounded-full overflow-hidden border border-[#E4DFD4] cursor-pointer"
+                            >
+                              <img src={storeLogo} alt="Logo" className="w-full h-full object-cover" />
+                            </button>
+                          )}
+                          <span className="text-xs font-semibold text-[#8B6F3D]">{u.store_name}</span>
+                        </div>
                       )}
                     </td>
 
@@ -1077,7 +1306,7 @@ export default function SuperadminPortal() {
                             : 'bg-[#FEF2F2] text-[#991B1B] border-[#FECACA]'
                         }`}
                       >
-                        {u.is_active !== false ? 'Active' : 'Deactivated'}
+                        {u.is_active !== false ? 'Active' : 'Inactive'}
                       </span>
                       {u.is_active === false && u.deactivation_reason && (
                         <div className="text-[11px] text-[#991B1B] mt-1 max-w-[200px] truncate">
@@ -1121,6 +1350,248 @@ export default function SuperadminPortal() {
                             <span>{isUpdating ? 'Wait...' : 'Reactivate'}</span>
                           </button>
                         )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+
+  const renderProductsSection = () => (
+    <section className="rounded-2xl bg-white border border-[#E6E2D8] overflow-hidden shadow-xs">
+      <div className="p-5 sm:p-6 border-b border-[#EFECE4] flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div>
+          <h2 className="font-serif text-xl font-bold text-[#1A1918] flex items-center gap-2.5">
+            <Package className="w-5 h-5 text-[#8B1E24]" />
+            <span>Product Listings Governance</span>
+            <span className="px-2.5 py-0.5 font-sans text-xs rounded-full bg-[#F4F1EA] text-[#1A1918] font-bold border border-[#E4DFD4]">
+              {filteredAdminProducts.length} Listings
+            </span>
+          </h2>
+          <p className="text-xs text-[#6B6760] mt-1">
+            Inspect shopkeeper products, send live policy warnings, deactivate unverified stock, or permanently ban listings.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex bg-[#FAF9F6] p-1 rounded-xl border border-[#E6E2D8] text-xs font-semibold">
+            {(['all', 'active', 'warned', 'deactivated', 'banned'] as const).map((statusKey) => (
+              <button
+                key={statusKey}
+                onClick={() => setProductFilter(statusKey)}
+                className={`px-3 py-1.5 rounded-lg capitalize transition cursor-pointer ${
+                  productFilter === statusKey
+                    ? 'bg-[#1A1918] text-white'
+                    : 'text-[#6B6760] hover:text-[#1A1918]'
+                }`}
+              >
+                {statusKey}
+              </button>
+            ))}
+          </div>
+
+          <div className="relative">
+            <Search className="w-4 h-4 text-[#8D877D] absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              placeholder="Search product, shopkeeper, store..."
+              value={productSearch}
+              onChange={(e) => setProductSearch(e.target.value)}
+              className="bg-[#FAF9F6] border border-[#DDD7CB] focus:border-[#1A1918] focus:bg-white rounded-xl pl-9 pr-4 py-2 text-xs text-[#1A1918] placeholder-[#9B958C] outline-none w-56 sm:w-64"
+            />
+          </div>
+        </div>
+      </div>
+
+      <div className="overflow-x-auto">
+        <table className="w-full text-left text-sm text-[#3E3B36]">
+          <thead className="bg-[#FAF9F6] text-[11px] uppercase tracking-wider font-bold text-[#6B6760] border-b border-[#EFECE4]">
+            <tr>
+              <th className="px-6 py-3.5">Product &amp; Pricing</th>
+              <th className="px-6 py-3.5">Shopkeeper &amp; Store</th>
+              <th className="px-6 py-3.5">Listing Status</th>
+              <th className="px-6 py-3.5 text-right">Ban / Deactivate / Warn</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[#F1EFE9]">
+            {loadingProducts ? (
+              <tr>
+                <td colSpan={4} className="text-center py-12 text-[#8D877D] text-xs">
+                  Loading platform product catalogue...
+                </td>
+              </tr>
+            ) : filteredAdminProducts.length === 0 ? (
+              <tr>
+                <td colSpan={4} className="text-center py-12 text-[#8D877D] text-xs">
+                  No product listings match this filter.
+                </td>
+              </tr>
+            ) : (
+              filteredAdminProducts.map((p) => {
+                const modStatus = p.moderation_status || 'active';
+                const isBusy = moderatingProductId === p.id;
+                const dp = p.owner_avatar || p.store_logo_url || null;
+                return (
+                  <tr
+                    key={p.id}
+                    className={`hover:bg-[#FAF9F6] transition-colors ${
+                      modStatus === 'banned' ? 'bg-[#FEF2F2]/40' : modStatus === 'deactivated' ? 'bg-[#FFF7ED]/40' : ''
+                    }`}
+                  >
+                    <td className="px-6 py-4">
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            p.image_url &&
+                            setMediaPreview({
+                              url: p.image_url,
+                              title: p.name,
+                              subtitle: `${p.store_name} · ₹${p.price}`,
+                            })
+                          }
+                          className="w-12 h-12 rounded-xl overflow-hidden border border-[#E4DFD4] bg-[#F4F1EA] flex items-center justify-center text-xs font-bold text-[#8D877D] flex-shrink-0 cursor-pointer"
+                        >
+                          {p.image_url ? (
+                            <img src={p.image_url} alt={p.name} className="w-full h-full object-cover" />
+                          ) : (
+                            <Package className="w-5 h-5" />
+                          )}
+                        </button>
+                        <div>
+                          <div className="font-bold text-[#1A1918]">{p.name}</div>
+                          <div className="text-xs text-[#6B6760]">
+                            <span className="font-bold text-[#1A1918]">₹{p.price}</span> · {p.category || 'General'} ·{' '}
+                            {p.in_stock !== false ? 'In Stock' : 'Out of Stock'}
+                          </div>
+                        </div>
+                      </div>
+                    </td>
+
+                    <td className="px-6 py-4">
+                      <div className="flex items-center gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            dp &&
+                            setMediaPreview({
+                              url: dp,
+                              title: p.owner_name || p.store_name,
+                              subtitle: p.store_name,
+                            })
+                          }
+                          className="w-8 h-8 rounded-full overflow-hidden border border-[#E4DFD4] bg-[#F4F1EA] flex items-center justify-center text-[11px] font-bold text-[#1A1918] flex-shrink-0 cursor-pointer"
+                        >
+                          {dp ? (
+                            <img src={dp} alt={p.store_name} className="w-full h-full object-cover" />
+                          ) : (
+                            (p.store_name || 'S')[0].toUpperCase()
+                          )}
+                        </button>
+                        <div>
+                          <div className="font-semibold text-xs text-[#1A1918]">{p.store_name}</div>
+                          <div className="text-[11px] text-[#6B6760]">{p.owner_name}</div>
+                        </div>
+                      </div>
+                    </td>
+
+                    <td className="px-6 py-4">
+                      <span
+                        className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border capitalize ${
+                          modStatus === 'banned'
+                            ? 'bg-[#FEF2F2] text-[#991B1B] border-[#FECACA]'
+                            : modStatus === 'deactivated'
+                              ? 'bg-[#FFF7ED] text-[#9A3412] border-[#FED7AA]'
+                              : modStatus === 'warned'
+                                ? 'bg-[#FEF8E6] text-[#92400E] border-[#FDE68A]'
+                                : 'bg-[#ECFDF5] text-[#065F46] border-[#A7F3D0]'
+                        }`}
+                      >
+                        {modStatus === 'warned' && p.warning_count ? `Warned (${p.warning_count})` : modStatus}
+                      </span>
+                      {p.moderation_reason && (
+                        <div className="text-[11px] text-[#6B6760] mt-1 max-w-[220px] truncate" title={p.moderation_reason}>
+                          {p.moderation_reason}
+                        </div>
+                      )}
+                    </td>
+
+                    <td className="px-6 py-4 text-right">
+                      <div className="flex flex-wrap items-center justify-end gap-1.5">
+                        <button
+                          onClick={() => {
+                            setDeactivateReason('');
+                            setDeactivateTarget({
+                              kind: 'product_warn',
+                              userId: p.id,
+                              label: `${p.name} (${p.store_name})`,
+                            });
+                          }}
+                          disabled={isBusy}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-[#FEF8E6] hover:bg-[#FDE68A] text-[#92400E] border border-[#FDE68A] disabled:opacity-50 cursor-pointer"
+                        >
+                          <AlertTriangle className="w-3.5 h-3.5" />
+                          <span>Warn</span>
+                        </button>
+
+                        {modStatus === 'deactivated' || modStatus === 'banned' ? (
+                          <button
+                            onClick={() => handleModerateProduct(p.id, 'activate')}
+                            disabled={isBusy}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-[#ECFDF5] hover:bg-[#D1FAE5] text-[#065F46] border border-[#A7F3D0] disabled:opacity-50 cursor-pointer"
+                          >
+                            <CheckCircle className="w-3.5 h-3.5" />
+                            <span>{modStatus === 'banned' ? 'Unban' : 'Reactivate'}</span>
+                          </button>
+                        ) : (
+                          <button
+                            onClick={() => {
+                              setDeactivateReason('');
+                              setDeactivateTarget({
+                                kind: 'product_deactivate',
+                                userId: p.id,
+                                label: `${p.name} (${p.store_name})`,
+                              });
+                            }}
+                            disabled={isBusy}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-[#FFF7ED] hover:bg-[#FFEDD5] text-[#9A3412] border border-[#FED7AA] disabled:opacity-50 cursor-pointer"
+                          >
+                            <Power className="w-3.5 h-3.5" />
+                            <span>Deactivate</span>
+                          </button>
+                        )}
+
+                        {modStatus !== 'banned' && (
+                          <button
+                            onClick={() => {
+                              setDeactivateReason('');
+                              setDeactivateTarget({
+                                kind: 'product_ban',
+                                userId: p.id,
+                                label: `${p.name} (${p.store_name})`,
+                              });
+                            }}
+                            disabled={isBusy}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#991B1B] border border-[#FECACA] disabled:opacity-50 cursor-pointer"
+                          >
+                            <Ban className="w-3.5 h-3.5" />
+                            <span>Ban</span>
+                          </button>
+                        )}
+
+                        <button
+                          onClick={() => handleDeleteAdminProduct(p.id, p.name)}
+                          disabled={isBusy}
+                          title="Delete Listing Permanently"
+                          className="p-1.5 rounded-lg bg-[#FAF9F6] hover:bg-[#FEF2F2] text-[#8D877D] hover:text-[#DC2626] border border-[#E6E2D8] disabled:opacity-50 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
                       </div>
                     </td>
                   </tr>
@@ -2068,6 +2539,7 @@ export default function SuperadminPortal() {
           )}
 
           {activeSection === 'stores' && renderStoresSection()}
+          {activeSection === 'products' && renderProductsSection()}
           {activeSection === 'users' && renderUsersSection()}
           {activeSection === 'subscriptions' && renderSubscriptionsSection()}
           {activeSection === 'payment_logs' && renderPaymentLogsSection()}
@@ -2089,7 +2561,15 @@ export default function SuperadminPortal() {
                 </div>
                 <div>
                   <h3 className="font-serif text-lg font-bold text-[#1A1918]">
-                    {deactivateTarget.kind === 'account' ? 'Deactivate User Account?' : 'Deactivate Subscription Plan?'}
+                    {deactivateTarget.kind === 'account'
+                      ? 'Deactivate User Account?'
+                      : deactivateTarget.kind === 'plan'
+                        ? 'Deactivate Subscription Plan?'
+                        : deactivateTarget.kind === 'product_warn'
+                          ? 'Send Warning to Shopkeeper?'
+                          : deactivateTarget.kind === 'product_deactivate'
+                            ? 'Deactivate Product Listing?'
+                            : 'Ban Product Listing?'}
                   </h3>
                   <p className="text-xs text-[#6B6760]">{deactivateTarget.label}</p>
                 </div>
@@ -2106,9 +2586,31 @@ export default function SuperadminPortal() {
               </button>
             </div>
 
+            {deactivateTarget.kind.startsWith('product_') && (
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  'Misleading price or fake MRP',
+                  'Blurry or mismatched product image',
+                  'Prohibited / counterfeit item',
+                  'Expired stock or incorrect details',
+                ].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setDeactivateReason(preset)}
+                    className="px-2.5 py-1 rounded-lg bg-[#FAF9F6] hover:bg-[#F4F1EA] border border-[#E6E2D8] text-[11px] font-semibold text-[#4B4843] cursor-pointer"
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+            )}
+
             <div className="text-xs">
               <label className="block font-bold text-[#4B4843] mb-1.5 uppercase tracking-wider text-[10px]">
-                Deactivation Reason (Shown to user)
+                {deactivateTarget.kind === 'product_warn'
+                  ? 'Warning Message (Sent live & push notification to Shopkeeper)'
+                  : 'Action Reason (Shown to Shopkeeper / User)'}
               </label>
               <input
                 type="text"
@@ -2117,7 +2619,9 @@ export default function SuperadminPortal() {
                 placeholder={
                   deactivateTarget.kind === 'account'
                     ? 'e.g. Policy violation or customer verification pending'
-                    : 'e.g. Plan suspended by Admin or payment disputed'
+                    : deactivateTarget.kind === 'plan'
+                      ? 'e.g. Plan suspended by Admin or payment disputed'
+                      : 'e.g. Misleading price or prohibited product image'
                 }
                 className="w-full bg-[#FAF9F6] border border-[#DDD7CB] focus:border-[#1A1918] focus:bg-white rounded-xl px-3 py-2.5 text-[#1A1918] outline-none"
               />
@@ -2136,9 +2640,17 @@ export default function SuperadminPortal() {
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-xl bg-[#DC2626] hover:bg-[#991B1B] text-white text-xs font-bold cursor-pointer"
+                className={`px-4 py-2 rounded-xl text-white text-xs font-bold cursor-pointer ${
+                  deactivateTarget.kind === 'product_warn'
+                    ? 'bg-[#B45309] hover:bg-[#92400E]'
+                    : 'bg-[#DC2626] hover:bg-[#991B1B]'
+                }`}
               >
-                Confirm Deactivate
+                {deactivateTarget.kind === 'product_warn'
+                  ? 'Send Warning'
+                  : deactivateTarget.kind === 'product_ban'
+                    ? 'Confirm Ban'
+                    : 'Confirm Deactivate'}
               </button>
             </div>
           </form>
@@ -2470,6 +2982,41 @@ export default function SuperadminPortal() {
               >
                 {isSubmitting ? 'Deleting...' : 'Yes, Delete Store'}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* MEDIA LIGHTBOX MODAL (STORE BANNER / DP / CUSTOMER & SHOPKEEPER AVATAR) */}
+      {mediaPreview && (
+        <div
+          onClick={() => setMediaPreview(null)}
+          className="fixed inset-0 z-50 bg-[#1A1918]/80 backdrop-blur-xs flex items-center justify-center p-4 cursor-pointer"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white border border-[#E6E2D8] rounded-2xl max-w-lg w-full overflow-hidden shadow-2xl cursor-default"
+          >
+            <div className="px-5 py-3.5 border-b border-[#EFECE4] flex items-center justify-between">
+              <div>
+                <h4 className="font-serif font-bold text-[#1A1918] text-sm">{mediaPreview.title}</h4>
+                {mediaPreview.subtitle && (
+                  <p className="text-[11px] text-[#6B6760]">{mediaPreview.subtitle}</p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setMediaPreview(null)}
+                className="px-2.5 py-1 rounded-lg bg-[#FAF9F6] border border-[#E6E2D8] text-xs font-bold text-[#1A1918] cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+            <div className="bg-[#FAF9F6] p-4 flex items-center justify-center max-h-[70vh]">
+              <img
+                src={mediaPreview.url}
+                alt={mediaPreview.title}
+                className="max-h-[60vh] w-auto rounded-xl object-contain border border-[#E6E2D8]"
+              />
             </div>
           </div>
         </div>

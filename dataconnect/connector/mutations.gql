@@ -1,0 +1,195 @@
+# Dukan Bari - GraphQL Mutations for Firebase Data Connect
+
+mutation CreateUser(
+  $email: String
+  $phone: String
+  $fullName: String!
+  $role: String!
+  $avatarUrl: String
+  $isActive: Boolean
+  $accountStatus: String
+) @auth(level: PUBLIC) {
+  user_insert(
+    data: {
+      email: $email
+      phone: $phone
+      fullName: $fullName
+      role: $role
+      avatarUrl: $avatarUrl
+      isActive: $isActive
+      accountStatus: $accountStatus
+    }
+  )
+}
+
+mutation CreateStore(
+  $ownerId: UUID!
+  $name: String!
+  $category: String!
+  $address: String
+  $city: String
+  $pincode: String
+  $phone: String
+  $latitude: Float
+  $longitude: Float
+  $isLiveOpen: Boolean!
+) @auth(level: PUBLIC) {
+  store_insert(
+    data: {
+      ownerId: $ownerId
+      name: $name
+      category: $category
+      address: $address
+      city: $city
+      pincode: $pincode
+      phone: $phone
+      latitude: $latitude
+      longitude: $longitude
+      isLiveOpen: $isLiveOpen
+    }
+  )
+}
+
+mutation CreateProduct(
+  $storeId: UUID!
+  $name: String!
+  $description: String
+  $price: Float!
+  $salePrice: Float
+  $category: String
+  $imageUrl: String
+  $inStock: Boolean!
+) @auth(level: PUBLIC) {
+  product_insert(
+    data: {
+      storeId: $storeId
+      name: $name
+      description: $description
+      price: $price
+      salePrice: $salePrice
+      category: $category
+      imageUrl: $imageUrl
+      inStock: $inStock
+    }
+  )
+}
+
+mutation CreateConversation(
+  $storeId: UUID!
+  $customerId: UUID!
+) @auth(level: PUBLIC) {
+  conversation_insert(
+    data: {
+      storeId: $storeId
+      customerId: $customerId
+    }
+  )
+}
+
+mutation CreateMessage(
+  $conversationId: UUID!
+  $senderId: UUID!
+  $senderRole: String!
+  $text: String!
+  $mediaUrl: String
+  $mediaType: String
+) @auth(level: PUBLIC) {
+  message_insert(
+    data: {
+      conversationId: $conversationId
+      senderId: $senderId
+      senderRole: $senderRole
+      text: $text
+      mediaUrl: $mediaUrl
+      mediaType: $mediaType
+    }
+  )
+}
+
+mutation CreateSubscription(
+  $userId: UUID!
+  $storeId: UUID
+  $plan: String!
+  $planName: String!
+  $amount: Float!
+  $paymentStatus: String!
+  $status: String!
+  $isPending: Boolean!
+  $isDone: Boolean!
+  $paymentMethod: String
+  $transactionRef: String
+  $razorpayOrderId: String
+  $razorpayPaymentId: String
+  $razorpaySignature: String
+  $trialStartedAt: Timestamp!
+  $trialEndsAt: Timestamp!
+  $activatedAt: Timestamp
+  $expiresAt: Timestamp!
+) @auth(level: PUBLIC) {
+  partnerSubscription_insert(
+    data: {
+      userId: $userId
+      storeId: $storeId
+      plan: $plan
+      planName: $planName
+      amount: $amount
+      paymentStatus: $paymentStatus
+      status: $status
+      isPending: $isPending
+      isDone: $isDone
+      paymentMethod: $paymentMethod
+      transactionRef: $transactionRef
+      razorpayOrderId: $razorpayOrderId
+      razorpayPaymentId: $razorpayPaymentId
+      razorpaySignature: $razorpaySignature
+      trialStartedAt: $trialStartedAt
+      trialEndsAt: $trialEndsAt
+      activatedAt: $activatedAt
+      expiresAt: $expiresAt
+    }
+  )
+}
+
+mutation CreatePaymentLog(
+  $userId: UUID!
+  $storeId: UUID
+  $plan: String!
+  $planName: String!
+  $amount: Float!
+  $currency: String!
+  $gateway: String!
+  $paymentMethod: String
+  $eventType: String!
+  $status: String!
+  $razorpayOrderId: String
+  $razorpayPaymentId: String
+  $razorpaySignature: String
+  $receipt: String
+  $errorCode: String
+  $errorDescription: String
+  $message: String
+  $rawPayload: String
+) @auth(level: PUBLIC) {
+  paymentLog_insert(
+    data: {
+      userId: $userId
+      storeId: $storeId
+      plan: $plan
+      planName: $planName
+      amount: $amount
+      currency: $currency
+      gateway: $gateway
+      paymentMethod: $paymentMethod
+      eventType: $eventType
+      status: $status
+      razorpayOrderId: $razorpayOrderId
+      razorpayPaymentId: $razorpayPaymentId
+      razorpaySignature: $razorpaySignature
+      receipt: $receipt
+      errorCode: $errorCode
+      errorDescription: $errorDescription
+      message: $message
+      rawPayload: $rawPayload
+    }
+  )
+}

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   View,
   Text,
@@ -50,14 +50,24 @@ import {
   Edit3,
   Pencil,
   CreditCard,
+  RefreshCw,
+  Check,
+  CheckCheck,
+  ChevronDown,
 } from 'lucide-react-native';
 import { THEME, RADIUS } from '../theme/designSystem';
 import * as Location from 'expo-location';
 import * as ImagePicker from 'expo-image-picker';
 import * as Notifications from 'expo-notifications';
 import { api } from '../lib/api';
-import { getSocket, toggleStoreLiveStatus, sendChatMessage } from '../lib/socket';
+import { getSocket, toggleStoreLiveStatus, sendChatMessage, emitTyping, emitStopTyping, emitMarkSeen } from '../lib/socket';
 import PartnerSubscriptionSection from '../components/PartnerSubscriptionSection';
+import InteractiveGoogleRadarMap, { RadarStore } from '../components/InteractiveGoogleRadarMap';
+import { DashboardCardSkeleton, ProductGridSkeleton, SyncTransactionBanner } from '../components/SkeletonLoader';
+import SelectDropdownModal, {
+  SELLER_BUSINESS_CATEGORIES,
+  DAILY_TIME_SLOTS,
+} from '../components/SelectDropdownModal';
 
 try {
   Notifications.setNotificationHandler({
@@ -188,13 +198,38 @@ export default function StoreDashboardScreen() {
 
   // Tab 4: Nearby Shops State
   const [nearbyShops, setNearbyShops] = useState<any[]>([]);
+  const [selectedNearbyStore, setSelectedNearbyStore] = useState<RadarStore | null>(null);
+
+  // Sync, Skeleton & Pending Transaction Indicator State
+  const [loadingDashboard, setLoadingDashboard] = useState(true);
+  const [syncingData, setSyncingData] = useState(false);
+  const [previewMedia, setPreviewMedia] = useState<{ url: string; title: string } | null>(null);
+  const [dropdownKind, setDropdownKind] = useState<'category' | 'open_time' | 'close_time' | null>(null);
+  const [pendingTxLabel, setPendingTxLabel] = useState<string | null>(null);
 
   // Tab 5: Chats State
   const [conversations, setConversations] = useState<any[]>([]);
   const [activeChat, setActiveChat] = useState<any | null>(null);
-  const [chatMessages, setChatMessages] = useState<Array<{ id?: string; sender: 'user' | 'store'; text: string; time: string }>>([]);
+  const [chatMessages, setChatMessages] = useState<
+    Array<{
+      id?: string;
+      sender: 'user' | 'store';
+      text: string;
+      media_url?: string | null;
+      media_type?: string;
+      is_read?: boolean;
+      time: string;
+    }>
+  >([]);
   const [chatInput, setChatInput] = useState('');
   const [instantQuotePrice, setInstantQuotePrice] = useState('');
+  const [customerTypingConvId, setCustomerTypingConvId] = useState<string | null>(null);
+  const typingTimeoutRef = useRef<any>(null);
+  const activeChatRef = useRef<any>(null);
+
+  useEffect(() => {
+    activeChatRef.current = activeChat;
+  }, [activeChat]);
 
   // Live Push Notification & In-app Alert State
   const [incomingAlert, setIncomingAlert] = useState<{ senderName: string; text: string; convId: string } | null>(null);
@@ -202,113 +237,120 @@ export default function StoreDashboardScreen() {
   // Tab 6: Customer Reviews State
   const [reviews, setReviews] = useState<any[]>([]);
 
-  // 1. Load initial data from backend API
+  const loadStoreData = useCallback(async (isManualSync = false) => {
+    if (isManualSync) setSyncingData(true);
+    try {
+      if (store?.id) {
+        const storeRes = await api.stores.getById(store.id).catch(() => null);
+        if (storeRes?.store) {
+          const full = storeRes.store;
+          setStoreName(full.name || full.store_name || '');
+          setCategory(full.category || 'General Store');
+          const ot = String(full.business_offering_type || 'product_selling');
+          setOfferingType(ot.includes('service') ? 'services' : ot.includes('hybrid') ? 'hybrid' : 'selling');
+          setPrimaryPhone(full.phone || full.phone_contact || '');
+          setWhatsappPhone(full.whatsapp_number || full.phone || '');
+          setOpenTime(full.standard_open_time || '08:30 AM');
+          setCloseTime(full.standard_close_time || '10:00 PM');
+          setStateName(full.state || 'Gujarat');
+          setCityName(full.city || 'Surat');
+          setPincode(full.pincode || '395004');
+          setAddress(full.address || full.address_line || '');
+          if (full.latitude !== undefined) setLatitude(String(full.latitude));
+          if (full.longitude !== undefined) setLongitude(String(full.longitude));
+          setBannerUrl(full.banner_url || full.bannerUrl || '');
+          setLogoUrl(full.logo_url || full.logoUrl || '');
+          syncStoreState({
+            storeName: full.name || full.store_name,
+            category: full.category,
+            phoneContact: full.phone,
+            whatsapp_number: full.whatsapp_number,
+            addressLine: full.address,
+            city: full.city,
+            state: full.state,
+            pincode: full.pincode,
+            standard_open_time: full.standard_open_time,
+            standard_close_time: full.standard_close_time,
+            business_offering_type: full.business_offering_type,
+            banner_url: full.banner_url || full.bannerUrl || null,
+            logo_url: full.logo_url || full.logoUrl || null,
+            isLiveOpen: full.is_live_open ?? true,
+            latitude: Number(full.latitude) || 21.1702,
+            longitude: Number(full.longitude) || 72.8311,
+          });
+        }
+
+        const prodRes = await api.products.listByStore(store.id).catch(() => ({ products: [] }));
+        if (prodRes?.products) {
+          setProducts(prodRes.products);
+        }
+
+        const offersRes = await api.offers.list({ store_id: store.id }).catch(() => null);
+        if (offersRes?.offers) {
+          setDeals(offersRes.offers.map((o: any) => ({
+            id: o.id,
+            title: o.title,
+            description: o.description || '',
+            discount: o.discount_tag || (o.discount_percentage ? `${o.discount_percentage}% OFF` : (o.discount_type || 'Special Deal')),
+            active: o.is_active ?? true,
+          })));
+        }
+
+        // Nearby Shops (real registered stores from DB, excluding self)
+        const storesRes = await api.stores.list().catch(() => ({ stores: [] }));
+        if (storesRes?.stores) {
+          const others = storesRes.stores
+            .filter((s: any) => s.id !== store.id)
+            .map((s: any, idx: number) => ({
+              id: s.id,
+              name: s.name || s.store_name,
+              category: s.category || 'General Store',
+              address: `${s.address || s.address_line || ''}${s.city ? ', ' + s.city : ''}` || 'Local Market Area',
+              distanceKm: Number(s.distance_km) || parseFloat((0.3 + (idx + 1) * 0.25).toFixed(1)),
+              distance: `${s.distance_km || (0.3 + (idx + 1) * 0.25).toFixed(1)} km`,
+              walkMinutes: Math.round(3 + (idx + 1) * 2),
+              isOpen: s.is_live_open ?? true,
+              phone: s.phone || s.phone_contact || '',
+              rating: Number(s.rating) || 4.8,
+              lat: Number(s.latitude) || 21.1702,
+              lng: Number(s.longitude) || 72.8311,
+            }));
+          setNearbyShops(others);
+        }
+
+        const revRes = await api.reviews.listByStore(store.id).catch(() => ({ reviews: [] }));
+        if (revRes?.reviews) {
+          setReviews(revRes.reviews);
+        }
+
+        const convRes = await api.conversations.list().catch(() => ({ conversations: [] }));
+        if (convRes?.conversations) {
+          setConversations(
+            convRes.conversations.map((c: any) => ({
+              id: c.id,
+              customerName: c.customer_name || c.customer?.full_name || c.users?.full_name || 'Customer Shopper',
+              customerAvatar: c.customer_avatar || c.customer?.avatar_url || c.users?.avatar_url || null,
+              lastMessage: c.last_message || 'Inquiring about store items',
+              time: c.last_message_at ? new Date(c.last_message_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Recently',
+              unread: c.unread_count_store > 0,
+            }))
+          );
+        }
+      }
+    } catch (err) {
+      console.warn('Store data load notice:', err);
+    } finally {
+      setLoadingDashboard(false);
+      setSyncingData(false);
+    }
+  }, [store?.id]);
+
+  // 1. Load initial data from backend API & wire sockets
   useEffect(() => {
     let isMounted = true;
     let activeSocket: any = null;
 
-    const loadStoreData = async () => {
-      try {
-        if (store?.id) {
-          // 1. Always fetch FULL store record from Cloud SQL DB (banner, logo, timings, whatsapp, address, etc.)
-          const storeRes = await api.stores.getById(store.id).catch(() => null);
-          if (storeRes?.store && isMounted) {
-            const full = storeRes.store;
-            setStoreName(full.name || full.store_name || '');
-            setCategory(full.category || 'General Store');
-            const ot = String(full.business_offering_type || 'product_selling');
-            setOfferingType(ot.includes('service') ? 'services' : ot.includes('hybrid') ? 'hybrid' : 'selling');
-            setPrimaryPhone(full.phone || full.phone_contact || '');
-            setWhatsappPhone(full.whatsapp_number || full.phone || '');
-            setOpenTime(full.standard_open_time || '08:30 AM');
-            setCloseTime(full.standard_close_time || '10:00 PM');
-            setStateName(full.state || 'Gujarat');
-            setCityName(full.city || 'Surat');
-            setPincode(full.pincode || '395004');
-            setAddress(full.address || full.address_line || '');
-            if (full.latitude !== undefined) setLatitude(String(full.latitude));
-            if (full.longitude !== undefined) setLongitude(String(full.longitude));
-            setBannerUrl(full.banner_url || full.bannerUrl || '');
-            setLogoUrl(full.logo_url || full.logoUrl || '');
-            syncStoreState({
-              storeName: full.name || full.store_name,
-              category: full.category,
-              phoneContact: full.phone,
-              whatsapp_number: full.whatsapp_number,
-              addressLine: full.address,
-              city: full.city,
-              state: full.state,
-              pincode: full.pincode,
-              standard_open_time: full.standard_open_time,
-              standard_close_time: full.standard_close_time,
-              business_offering_type: full.business_offering_type,
-              banner_url: full.banner_url || full.bannerUrl || null,
-              logo_url: full.logo_url || full.logoUrl || null,
-              isLiveOpen: full.is_live_open ?? true,
-              latitude: Number(full.latitude) || 21.1702,
-              longitude: Number(full.longitude) || 72.8311,
-            });
-          }
-
-          // 2. Products
-          const prodRes = await api.products.listByStore(store.id).catch(() => ({ products: [] }));
-          if (prodRes?.products && isMounted) {
-            setProducts(prodRes.products);
-          }
-
-          // 3. Deals / Offers
-          const offersRes = await api.offers.list({ store_id: store.id }).catch(() => null);
-          if (offersRes?.offers && isMounted) {
-            setDeals(offersRes.offers.map((o: any) => ({
-              id: o.id,
-              title: o.title,
-              description: o.description || '',
-              discount: o.discount_tag || (o.discount_percentage ? `${o.discount_percentage}% OFF` : (o.discount_type || 'Special Deal')),
-              active: o.is_active ?? true,
-            })));
-          }
-
-          // Nearby Shops (real registered stores from DB, excluding self)
-          const storesRes = await api.stores.list().catch(() => ({ stores: [] }));
-          if (storesRes?.stores && isMounted) {
-            const others = storesRes.stores
-              .filter((s: any) => s.id !== store.id)
-              .map((s: any, idx: number) => ({
-                id: s.id,
-                name: s.name || s.store_name,
-                category: s.category || 'General Store',
-                distance: `${s.distance_km || (0.3 + (idx + 1) * 0.25).toFixed(1)} km`,
-                isOpen: s.is_live_open ?? true,
-              }));
-            setNearbyShops(others);
-          }
-
-          // Reviews
-          const revRes = await api.reviews.listByStore(store.id).catch(() => ({ reviews: [] }));
-          if (revRes?.reviews && isMounted) {
-            setReviews(revRes.reviews);
-          }
-
-          // Conversations
-          const convRes = await api.conversations.list().catch(() => ({ conversations: [] }));
-          if (convRes?.conversations && isMounted) {
-            setConversations(
-              convRes.conversations.map((c: any) => ({
-                id: c.id,
-                customerName: c.customer_name || c.customer?.full_name || c.users?.full_name || 'Customer Shopper',
-                lastMessage: c.last_message || 'Inquiring about store items',
-                time: c.last_message_at ? new Date(c.last_message_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Recently',
-                unread: c.unread_count_store > 0,
-              }))
-            );
-          }
-        }
-      } catch (err) {
-        console.warn('Store data load notice:', err);
-      }
-    };
-
-    loadStoreData();
+    loadStoreData(false);
 
     // Socket: Join store room & radar and subscribe to ALL real-time mutations
     if (store?.id) {
@@ -319,30 +361,37 @@ export default function StoreDashboardScreen() {
 
         const handleIncoming = (msg: any) => {
           if (!isMounted) return;
-          const text = msg.text || msg.content;
-          if (!text) return;
+          const text = msg.text || msg.content || '';
+          if (!text && !msg.media_url) return;
           const msgId = msg.id;
           const isUser = msg.sender_role === 'customer' || (msg.sender_id && msg.sender_id !== store?.id && msg.sender_role !== 'dukandar');
 
           // Trigger Live Push Notification & In-App Alert if message from customer
           if (isUser) {
+            setCustomerTypingConvId(null);
             try {
               Notifications.scheduleNotificationAsync({
                 content: {
-                  title: `💬 New message from ${msg.sender_name || 'Customer'}`,
+                  title: `New Message from ${msg.sender_name || 'Customer'}`,
                   body: text,
+                  sound: 'default',
                   data: { conversationId: msg.conversation_id },
                 },
                 trigger: null,
-              }).catch(() => { });
-            } catch { }
+              }).catch(() => {});
+            } catch {}
+
+            if (activeChatRef.current?.id === msg.conversation_id) {
+              emitMarkSeen(msg.conversation_id).catch(() => {});
+              api.conversations.markSeen(msg.conversation_id).catch(() => {});
+            }
 
             setIncomingAlert({
               senderName: msg.sender_name || 'Customer Shopper',
               text,
               convId: msg.conversation_id,
             });
-            setTimeout(() => setIncomingAlert(null), 6000);
+            setTimeout(() => setIncomingAlert(null), 6500);
           }
 
           setActiveChat((currentChat: any) => {
@@ -361,6 +410,8 @@ export default function StoreDashboardScreen() {
                     id: msgId || updated[tempIdx].id,
                     sender: isUser ? 'user' : 'store',
                     text,
+                    media_url: msg.media_url || null,
+                    media_type: msg.media_type || 'none',
                     time: new Date(msg.created_at || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
                   };
                   return updated;
@@ -372,6 +423,8 @@ export default function StoreDashboardScreen() {
                     id: msgId || `msg_${Date.now()}`,
                     sender: isUser ? 'user' : 'store',
                     text,
+                    media_url: msg.media_url || null,
+                    media_type: msg.media_type || 'none',
                     time: new Date(msg.created_at || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
                   },
                 ];
@@ -382,11 +435,13 @@ export default function StoreDashboardScreen() {
 
           // Also update conversations list
           setConversations((prev) => {
+            const incomingAvatar = msg.customer_avatar || (isUser ? msg.sender_avatar : null) || null;
             const foundIdx = prev.findIndex((c) => c.id === msg.conversation_id);
             if (foundIdx !== -1) {
               const updated = [...prev];
               updated[foundIdx] = {
                 ...updated[foundIdx],
+                customerAvatar: updated[foundIdx].customerAvatar || incomingAvatar,
                 lastMessage: text,
                 time: 'Just now',
                 unread: isUser,
@@ -397,6 +452,7 @@ export default function StoreDashboardScreen() {
               {
                 id: msg.conversation_id || `conv_${Date.now()}`,
                 customerName: msg.sender_name || 'Customer Shopper',
+                customerAvatar: incomingAvatar,
                 lastMessage: text,
                 time: 'Just now',
                 unread: isUser,
@@ -466,6 +522,23 @@ export default function StoreDashboardScreen() {
           if (!isMounted || !ev?.productId) return;
           if (String(ev.storeId || ev.store_id) !== String(store.id)) return;
           setProducts((prev) => prev.filter((p) => p.id !== ev.productId));
+        });
+
+        socket.on('product_moderated', (ev: any) => {
+          if (!isMounted || !ev?.productId) return;
+          if (String(ev.storeId || ev.store_id) !== String(store.id)) return;
+          if (ev.product) {
+            setProducts((prev) => prev.map((p) => (p.id === ev.product.id ? { ...p, ...ev.product } : p)));
+          }
+          const actionLabel =
+            ev.action === 'ban'
+              ? 'Product Listing BANNED'
+              : ev.action === 'deactivate'
+                ? 'Product Listing Deactivated'
+                : ev.action === 'warn'
+                  ? 'Admin Warning on Listing'
+                  : 'Product Listing Restored';
+          Alert.alert(actionLabel, ev.reason || 'Check Products tab for updated status.');
         });
 
         // Live sync offers/deals CRUD
@@ -558,11 +631,35 @@ export default function StoreDashboardScreen() {
           );
           signOut();
         });
+
+        socket.on('user_typing', (ev: any) => {
+          if (!isMounted || !ev) return;
+          if (ev.sender_role === 'customer' && ev.conversation_id) {
+            setCustomerTypingConvId(String(ev.conversation_id));
+          }
+        });
+
+        socket.on('user_stop_typing', (ev: any) => {
+          if (!isMounted || !ev) return;
+          if (ev.sender_role === 'customer') {
+            setCustomerTypingConvId(null);
+          }
+        });
+
+        socket.on('messages_seen', (ev: any) => {
+          if (!isMounted || !ev) return;
+          if (ev.viewer_role === 'customer') {
+            setChatMessages((prev) =>
+              prev.map((m) => (m.sender === 'store' ? { ...m, is_read: true } : m))
+            );
+          }
+        });
       });
     }
 
     return () => {
       isMounted = false;
+      if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
       if (activeSocket) {
         activeSocket.off('new_message');
         activeSocket.off('chat_notification');
@@ -579,9 +676,12 @@ export default function StoreDashboardScreen() {
         activeSocket.off('subscription_updated');
         activeSocket.off('admin_direct_message');
         activeSocket.off('account_deactivated');
+        activeSocket.off('user_typing');
+        activeSocket.off('user_stop_typing');
+        activeSocket.off('messages_seen');
       }
     };
-  }, [store?.id]);
+  }, [store?.id, loadStoreData]);
 
   // Calculated Reviews stats (strictly real data)
   const reviewCount = reviews.length;
@@ -706,6 +806,7 @@ export default function StoreDashboardScreen() {
   // Handle Save Store Profile
   const handleSaveProfile = async () => {
     setSavingProfile(true);
+    setPendingTxLabel('Syncing store profile updates to Cloud DB...');
     try {
       const lat = parseFloat(latitude) || 21.1702;
       const lng = parseFloat(longitude) || 72.8311;
@@ -750,9 +851,11 @@ export default function StoreDashboardScreen() {
         });
       }
       setSavingProfile(false);
+      setPendingTxLabel(null);
       Alert.alert('Store Profile Saved', 'Updated in Cloud SQL database and broadcasted on live radar!');
     } catch (err: any) {
       setSavingProfile(false);
+      setPendingTxLabel(null);
       Alert.alert('Save Error', err.message || 'Failed to update store');
     }
   };
@@ -797,6 +900,7 @@ export default function StoreDashboardScreen() {
       in_stock: newProdInStock,
     };
 
+    setPendingTxLabel(`Publishing "${newProdName.trim()}" to storefront...`);
     try {
       const res = store?.id ? await api.products.create(payload) : null;
       const savedProd = res?.product || { id: `prod_${Date.now()}`, ...payload };
@@ -809,6 +913,8 @@ export default function StoreDashboardScreen() {
       Alert.alert('Product Published', `"${savedProd.name}" is now live in Cloud SQL & store catalog!`);
     } catch (err: any) {
       Alert.alert('Add Product Failed', err.message || 'Could not save product to Firebase DB.');
+    } finally {
+      setPendingTxLabel(null);
     }
   };
 
@@ -820,11 +926,14 @@ export default function StoreDashboardScreen() {
         text: 'Delete',
         style: 'destructive',
         onPress: async () => {
+          setPendingTxLabel('Deleting product from catalog & syncing...');
           try {
             await api.products.delete(id);
             setProducts((prev) => prev.filter((p) => p.id !== id));
           } catch (err: any) {
             Alert.alert('Delete Failed', err.message || 'Could not delete product.');
+          } finally {
+            setPendingTxLabel(null);
           }
         },
       },
@@ -902,6 +1011,7 @@ export default function StoreDashboardScreen() {
       imageUrl: editProdImage || undefined,
     };
 
+    setPendingTxLabel('Updating product details...');
     try {
       const updRes = await api.products.update(editingProduct.id, updates);
       const savedProd = updRes?.product ? { ...updates, ...updRes.product } : updates;
@@ -914,6 +1024,7 @@ export default function StoreDashboardScreen() {
       Alert.alert('Update Failed', err.message || 'Could not update product');
     } finally {
       setSavingEditProd(false);
+      setPendingTxLabel(null);
     }
   };
 
@@ -926,6 +1037,7 @@ export default function StoreDashboardScreen() {
     const cleanTitle = dealTitle.trim();
     const cleanTag = dealDiscount.trim() || 'SPECIAL DEAL';
     const cleanDesc = dealDescription.trim();
+    setPendingTxLabel('Publishing flash deal to nearby radar...');
     try {
       const res = await api.offers.create({
         store_id: store?.id,
@@ -949,6 +1061,8 @@ export default function StoreDashboardScreen() {
       Alert.alert('Deal Published!', `Push alert "${newDeal.discount}: ${newDeal.title}" saved to Firebase DB and broadcasted to customer radar!`);
     } catch (err: any) {
       Alert.alert('Publish Failed', err.message || 'Could not publish deal to Firebase DB.');
+    } finally {
+      setPendingTxLabel(null);
     }
   };
 
@@ -1003,11 +1117,14 @@ export default function StoreDashboardScreen() {
         text: 'Delete',
         style: 'destructive',
         onPress: async () => {
+          setPendingTxLabel('Deleting flash deal...');
           try {
             await api.offers.delete(id);
             setDeals((prev) => prev.filter((d) => d.id !== id));
           } catch (err: any) {
             Alert.alert('Delete Failed', err.message || 'Could not delete deal.');
+          } finally {
+            setPendingTxLabel(null);
           }
         },
       },
@@ -1021,6 +1138,8 @@ export default function StoreDashboardScreen() {
     try {
       const socket = await getSocket();
       socket.emit('join_conversation', c.id);
+      emitMarkSeen(c.id).catch(() => {});
+      api.conversations.markSeen(c.id).catch(() => {});
 
       const res = await api.conversations.getMessages(c.id).catch(() => ({ messages: [] }));
       if (res?.messages && res.messages.length > 0) {
@@ -1029,6 +1148,9 @@ export default function StoreDashboardScreen() {
             id: m.id,
             sender: m.sender_role === 'dukandar' ? 'store' : 'user',
             text: m.text || m.content,
+            media_url: m.media_url || null,
+            media_type: m.media_type || 'none',
+            is_read: Boolean(m.is_read),
             time: new Date(m.created_at || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           }))
         );
@@ -1040,6 +1162,16 @@ export default function StoreDashboardScreen() {
     }
   };
 
+  const handleChatInputChange = (val: string) => {
+    setChatInput(val);
+    if (!activeChat?.id) return;
+    emitTyping(activeChat.id, store?.storeName).catch(() => {});
+    if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+    typingTimeoutRef.current = setTimeout(() => {
+      emitStopTyping(activeChat.id).catch(() => {});
+    }, 1600);
+  };
+
   // Handle Live Chat Send
   const handleSendChatMessage = async () => {
     if (!chatInput.trim() && !instantQuotePrice.trim()) return;
@@ -1047,15 +1179,17 @@ export default function StoreDashboardScreen() {
       ? `Special Counter Discount Quote: ₹${instantQuotePrice.trim()}! Please confirm for instant packing.`
       : chatInput.trim();
 
+    if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+    if (activeChat?.id) emitStopTyping(activeChat.id).catch(() => {});
+
     const tempId = `temp_${Date.now()}`;
     setChatMessages((prev) => [
       ...prev,
-      { id: tempId, sender: 'store', text: textToSend, time: 'Just now' },
+      { id: tempId, sender: 'store', text: textToSend, is_read: false, time: 'Just now' },
     ]);
     setChatInput('');
     setInstantQuotePrice('');
 
-    // Send via socket (which persists automatically) with REST fallback
     if (activeChat) {
       try {
         await sendChatMessage({
@@ -1165,12 +1299,6 @@ export default function StoreDashboardScreen() {
           </View>
 
           <View style={[styles.topRightActions, isSmallPhone && { gap: 5 }]}>
-            {/* Calculated Review Rating Badge */}
-            <View style={styles.reviewScorePill}>
-              <Star size={11} color={THEME.amber} fill={THEME.amber} />
-              <Text style={styles.reviewScoreText}>{avgRating} ({reviewCount})</Text>
-            </View>
-
             {/* Live Open/Closed Status Toggle */}
             <TouchableOpacity
               style={[
@@ -1184,6 +1312,23 @@ export default function StoreDashboardScreen() {
               <Text style={styles.statusToggleText}>
                 {isLive ? (isSmallPhone ? 'OPEN' : 'LIVE OPEN') : 'CLOSED'}
               </Text>
+            </TouchableOpacity>
+
+            {/* Right Top Corner Data Sync Button */}
+            <TouchableOpacity
+              style={styles.logoutHeaderBtn}
+              onPress={() => {
+                loadStoreData(true);
+                refreshSubscription();
+              }}
+              disabled={syncingData}
+              accessibilityLabel="Sync Store Data"
+            >
+              {syncingData ? (
+                <ActivityIndicator size="small" color={THEME.crimson} />
+              ) : (
+                <RefreshCw size={16} color={THEME.ink} />
+              )}
             </TouchableOpacity>
 
             <TouchableOpacity style={styles.logoutHeaderBtn} onPress={handleSignOut}>
@@ -1345,8 +1490,14 @@ export default function StoreDashboardScreen() {
           keyboardShouldPersistTaps="handled"
         >
           <View style={{ width: '100%', maxWidth: contentMaxWidth, alignSelf: 'center' }}>
+            {(syncingData || pendingTxLabel) && (
+              <SyncTransactionBanner label={pendingTxLabel || 'Syncing store catalog & DB updates...'} />
+            )}
+            {loadingDashboard && activeTab === 'profile' ? (
+              <DashboardCardSkeleton rows={4} />
+            ) : null}
             {/* TAB 1: STORE PROFILE & LOCATION */}
-            {activeTab === 'profile' && (
+            {!loadingDashboard && activeTab === 'profile' && (
               <View style={styles.tabContentCard}>
                 <Text style={styles.cardSectionTitle}>Store Profile & Digital Identity</Text>
                 <Text style={styles.cardSectionSub}>
@@ -1434,14 +1585,20 @@ export default function StoreDashboardScreen() {
                 </View>
 
                 <View style={styles.inputGroup}>
-                  <Text style={styles.inputLabel}>BUSINESS CATEGORY *</Text>
-                  <TextInput
-                    style={styles.textInput}
-                    value={category}
-                    onChangeText={setCategory}
-                    placeholder="Dairy, Milk & Bakery"
-                    placeholderTextColor="#94a3b8"
-                  />
+                  <Text style={styles.inputLabel}>SELLER BUSINESS CATEGORY *</Text>
+                  <TouchableOpacity
+                    style={styles.dropdownTrigger}
+                    activeOpacity={0.85}
+                    onPress={() => setDropdownKind('category')}
+                  >
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+                      <ShoppingBag size={16} color={THEME.crimson} />
+                      <Text style={styles.dropdownTriggerText} numberOfLines={1}>
+                        {category || 'Select Seller Category'}
+                      </Text>
+                    </View>
+                    <ChevronDown size={18} color={THEME.muted} />
+                  </TouchableOpacity>
                 </View>
 
                 <View style={styles.inputGroup}>
@@ -1500,19 +1657,35 @@ export default function StoreDashboardScreen() {
                 <View style={styles.inputRow}>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.inputLabel}>DAILY OPEN TIME</Text>
-                    <TextInput
-                      style={styles.textInput}
-                      value={openTime}
-                      onChangeText={setOpenTime}
-                    />
+                    <TouchableOpacity
+                      style={styles.dropdownTrigger}
+                      activeOpacity={0.85}
+                      onPress={() => setDropdownKind('open_time')}
+                    >
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+                        <Clock size={14} color={THEME.muted} />
+                        <Text style={styles.dropdownTriggerText} numberOfLines={1}>
+                          {openTime || '08:30 AM'}
+                        </Text>
+                      </View>
+                      <ChevronDown size={16} color={THEME.muted} />
+                    </TouchableOpacity>
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.inputLabel}>DAILY CLOSE TIME</Text>
-                    <TextInput
-                      style={styles.textInput}
-                      value={closeTime}
-                      onChangeText={setCloseTime}
-                    />
+                    <TouchableOpacity
+                      style={styles.dropdownTrigger}
+                      activeOpacity={0.85}
+                      onPress={() => setDropdownKind('close_time')}
+                    >
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+                        <Clock size={14} color={THEME.muted} />
+                        <Text style={styles.dropdownTriggerText} numberOfLines={1}>
+                          {closeTime || '10:00 PM'}
+                        </Text>
+                      </View>
+                      <ChevronDown size={16} color={THEME.muted} />
+                    </TouchableOpacity>
                   </View>
                 </View>
 
@@ -1530,9 +1703,9 @@ export default function StoreDashboardScreen() {
                 {/* GPS Coordinates & Radar Sync */}
                 <View style={styles.gpsSection}>
                   <View style={styles.gpsHeader}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1, minWidth: 160 }}>
                       <Navigation2 size={16} color={THEME.crimson} />
-                      <Text style={styles.gpsTitle}>Store Physical GPS Radar Coordinates</Text>
+                      <Text style={styles.gpsTitle} numberOfLines={2}>Store GPS Coordinates</Text>
                     </View>
                     <TouchableOpacity style={styles.getGpsBtn} onPress={handleGetGps}>
                       <Text style={styles.getGpsText}>Get Real GPS Location</Text>
@@ -1614,20 +1787,22 @@ export default function StoreDashboardScreen() {
             {activeTab === 'products' && (
               <View style={styles.tabContentCard}>
                 <View style={styles.tabHeaderRow}>
-                  <View>
-                    <Text style={styles.cardSectionTitle}>Products & Services Catalog</Text>
-                    <Text style={styles.cardSectionSub}>Connected directly to Cloud SQL PostgreSQL</Text>
+                  <View style={{ flex: 1, minWidth: 0, marginRight: 10 }}>
+                    <Text style={styles.cardSectionTitle}>Products &amp; Services</Text>
+                    <Text style={styles.cardSectionSub}>Connected directly to Cloud SQL</Text>
                   </View>
                   <TouchableOpacity
                     style={styles.addItemBtn}
                     onPress={() => setShowAddProdModal(true)}
                   >
-                    <Plus size={16} color="#ffffff" />
+                    <Plus size={15} color="#ffffff" />
                     <Text style={styles.addItemText}>Add Item</Text>
                   </TouchableOpacity>
                 </View>
 
-                {products.length === 0 ? (
+                {loadingDashboard ? (
+                  <ProductGridSkeleton count={4} />
+                ) : products.length === 0 ? (
                   <View style={styles.emptyBox}>
                     <ShoppingBag size={36} color="#94a3b8" />
                     <Text style={styles.emptyTitle}>No catalogue items yet</Text>
@@ -1674,6 +1849,40 @@ export default function StoreDashboardScreen() {
                             <Text style={styles.catalogItemMrp}>₹{item.mrp}</Text>
                           )}
                         </View>
+                        {item.moderation_status && item.moderation_status !== 'active' && (
+                          <View
+                            style={[
+                              styles.modStatusCard,
+                              item.moderation_status === 'banned'
+                                ? styles.modCardBanned
+                                : item.moderation_status === 'deactivated'
+                                  ? styles.modCardDeactivated
+                                  : styles.modCardWarned,
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.modStatusLabel,
+                                item.moderation_status === 'banned'
+                                  ? { color: '#991b1b' }
+                                  : item.moderation_status === 'deactivated'
+                                    ? { color: '#9a3412' }
+                                    : { color: '#92400e' },
+                              ]}
+                            >
+                              {item.moderation_status === 'banned'
+                                ? '🚫 BANNED BY ADMIN'
+                                : item.moderation_status === 'deactivated'
+                                  ? '⏸ DEACTIVATED BY ADMIN'
+                                  : `⚠️ ADMIN WARNING${item.warning_count ? ` (#${item.warning_count})` : ''}`}
+                            </Text>
+                            {item.moderation_reason ? (
+                              <Text style={styles.modReasonText} numberOfLines={2}>
+                                {item.moderation_reason}
+                              </Text>
+                            ) : null}
+                          </View>
+                        )}
                       </View>
                     ))}
                   </View>
@@ -1756,36 +1965,61 @@ export default function StoreDashboardScreen() {
               </View>
             )}
 
-            {/* TAB 4: NEARBY SHOPS */}
+            {/* TAB 4: NEARBY SHOPS MAP + BOTTOM LIST */}
             {activeTab === 'nearby' && (
               <View style={styles.tabContentCard}>
-                <Text style={styles.cardSectionTitle}>Nearby Shops Radar (5 km)</Text>
-                <Text style={styles.cardSectionSub}>Discover neighboring partner merchants and shops</Text>
+                <Text style={styles.cardSectionTitle}>Nearby Shops Map &amp; Directory</Text>
+                <Text style={styles.cardSectionSub}>
+                  Your live store marker, nearby shopkeepers on interactive map, direct GPS navigation &amp; shop details
+                </Text>
 
-                {nearbyShops.length === 0 ? (
-                  <View style={styles.emptyBox}>
-                    <MapPin size={36} color="#94a3b8" />
-                    <Text style={styles.emptyTitle}>No other shops nearby</Text>
-                    <Text style={styles.emptySub}>Other merchant stores registered within 5 km radar will show here live</Text>
-                  </View>
-                ) : (
-                  <View style={styles.itemsList}>
-                    {nearbyShops.map((shop) => (
-                      <View key={shop.id} style={styles.nearbyShopCard}>
-                        <View style={{ flex: 1 }}>
-                          <Text style={styles.nearbyShopName}>{shop.name}</Text>
-                          <Text style={styles.nearbyShopCat}>{shop.category}</Text>
-                          <Text style={styles.nearbyShopDist}>📍 {shop.distance} door</Text>
-                        </View>
-                        <View style={[styles.nearbyStatusPill, { backgroundColor: shop.isOpen ? '#dcfce7' : '#fee2e2' }]}>
-                          <Text style={[styles.nearbyStatusText, { color: shop.isOpen ? '#15803d' : '#b91c1c' }]}>
-                            {shop.isOpen ? 'OPEN' : 'CLOSED'}
-                          </Text>
-                        </View>
-                      </View>
-                    ))}
-                  </View>
-                )}
+                <InteractiveGoogleRadarMap
+                  userLocation={{
+                    lat: parseFloat(latitude) || store?.latitude || 21.1702,
+                    lng: parseFloat(longitude) || store?.longitude || 72.8311,
+                  }}
+                  stores={nearbyShops.map((shop) => ({
+                    id: shop.id,
+                    name: shop.name,
+                    category: shop.category,
+                    address: shop.address || 'Local Market Area',
+                    distance: shop.distanceKm || parseFloat(String(shop.distance)) || 0.8,
+                    walkMinutes: shop.walkMinutes || 8,
+                    isOpen: shop.isOpen,
+                    phone: shop.phone || '',
+                    rating: shop.rating || 4.8,
+                    lat: shop.lat || 21.1702,
+                    lng: shop.lng || 72.8311,
+                  }))}
+                  radiusKm={5}
+                  selectedStore={selectedNearbyStore}
+                  onSelectStore={(st) => setSelectedNearbyStore(st)}
+                  onOpenDetails={(st) => {
+                    Alert.alert(
+                      st.name,
+                      `Category: ${st.category}\nStatus: ${st.isOpen ? 'OPEN NOW' : 'CLOSED'}\nDistance: ${st.distance} km\nAddress: ${st.address}`,
+                      [
+                        { text: 'Close', style: 'cancel' },
+                        {
+                          text: 'Open Map Navigate',
+                          onPress: () =>
+                            Linking.openURL(
+                              `https://www.google.com/maps/dir/?api=1&destination=${st.lat || 21.1702},${st.lng || 72.8311}&travelmode=driving`
+                            ).catch(() => {}),
+                        },
+                      ]
+                    );
+                  }}
+                  onChatStore={(st) => {
+                    if (st.phone) {
+                      Linking.openURL(`tel:${st.phone}`).catch(() => {});
+                    } else {
+                      Alert.alert(st.name, st.address);
+                    }
+                  }}
+                  showBottomList={true}
+                  height={330}
+                />
               </View>
             )}
 
@@ -1798,13 +2032,41 @@ export default function StoreDashboardScreen() {
                 {activeChat ? (
                   <View style={styles.activeChatBox}>
                     <View style={styles.activeChatHeader}>
-                      <TouchableOpacity
-                        style={styles.activeChatBackBtn}
-                        onPress={() => setActiveChat(null)}
-                      >
-                        <ArrowLeft size={16} color={THEME.crimson} />
-                        <Text style={styles.activeChatCustomerName}>{activeChat.customerName}</Text>
-                      </TouchableOpacity>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+                        <TouchableOpacity
+                          style={styles.activeChatBackBtn}
+                          onPress={() => setActiveChat(null)}
+                        >
+                          <ArrowLeft size={16} color={THEME.crimson} />
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          activeOpacity={0.85}
+                          onPress={() =>
+                            activeChat.customerAvatar &&
+                            setPreviewMedia({
+                              url: activeChat.customerAvatar,
+                              title: activeChat.customerName || 'Customer DP',
+                            })
+                          }
+                          style={styles.convAvatar}
+                        >
+                          {activeChat.customerAvatar ? (
+                            <Image source={{ uri: activeChat.customerAvatar }} style={styles.convAvatarImg} />
+                          ) : (
+                            <Text style={styles.convAvatarText}>
+                              {activeChat.customerName ? activeChat.customerName[0].toUpperCase() : 'C'}
+                            </Text>
+                          )}
+                        </TouchableOpacity>
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.activeChatCustomerName} numberOfLines={1}>
+                            {activeChat.customerName}
+                          </Text>
+                          {customerTypingConvId === activeChat.id && (
+                            <Text style={styles.typingIndicatorSmall}>Customer is typing...</Text>
+                          )}
+                        </View>
+                      </View>
                       <TouchableOpacity onPress={() => setActiveChat(null)}>
                         <X size={18} color="#64748b" />
                       </TouchableOpacity>
@@ -1819,11 +2081,49 @@ export default function StoreDashboardScreen() {
                             m.sender === 'store' ? styles.chatBubbleStore : styles.chatBubbleUser,
                           ]}
                         >
-                          <Text style={[styles.chatBubbleText, m.sender === 'store' && { color: '#ffffff' }]}>
-                            {m.text}
-                          </Text>
+                          {m.media_url ? (
+                            <TouchableOpacity
+                              activeOpacity={0.9}
+                              onPress={() =>
+                                m.media_url &&
+                                setPreviewMedia({
+                                  url: m.media_url,
+                                  title: m.sender === 'store' ? 'Counter Photo' : `${activeChat.customerName} Photo`,
+                                })
+                              }
+                            >
+                              <Image source={{ uri: m.media_url }} style={styles.chatMediaImage} resizeMode="cover" />
+                            </TouchableOpacity>
+                          ) : null}
+                          {m.text ? (
+                            <Text style={[styles.chatBubbleText, m.sender === 'store' && { color: '#ffffff' }]}>
+                              {m.text}
+                            </Text>
+                          ) : null}
+                          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 4, marginTop: 3 }}>
+                            <Text style={{ fontSize: 9.5, color: m.sender === 'store' ? '#D6D3CD' : THEME.muted }}>
+                              {m.time}
+                            </Text>
+                            {m.sender === 'store' && (
+                              m.is_read ? (
+                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
+                                  <CheckCheck size={11} color={THEME.amber} />
+                                  <Text style={{ fontSize: 9.5, fontWeight: '700', color: THEME.amber }}>Seen</Text>
+                                </View>
+                              ) : (
+                                <Check size={11} color="#B8B3A8" />
+                              )
+                            )}
+                          </View>
                         </View>
                       ))}
+                      {customerTypingConvId === activeChat.id && (
+                        <View style={[styles.chatBubble, styles.chatBubbleUser]}>
+                          <Text style={[styles.chatBubbleText, { fontStyle: 'italic', color: THEME.muted }]}>
+                            Customer is typing...
+                          </Text>
+                        </View>
+                      )}
                     </ScrollView>
 
                     {/* Instant Quote Shortcut */}
@@ -1849,7 +2149,7 @@ export default function StoreDashboardScreen() {
                         placeholder="Type counter reply..."
                         placeholderTextColor="#94a3b8"
                         value={chatInput}
-                        onChangeText={setChatInput}
+                        onChangeText={handleChatInputChange}
                       />
                       <TouchableOpacity style={styles.chatSendBtn} onPress={handleSendChatMessage}>
                         <Send size={16} color="#ffffff" />
@@ -1871,12 +2171,28 @@ export default function StoreDashboardScreen() {
                           style={styles.conversationCard}
                           onPress={() => handleSelectChat(c)}
                         >
-                          <View style={styles.convAvatar}>
-                            <Text style={styles.convAvatarText}>{c.customerName ? c.customerName[0] : 'C'}</Text>
-                          </View>
+                          <TouchableOpacity
+                            activeOpacity={0.85}
+                            onPress={() =>
+                              c.customerAvatar
+                                ? setPreviewMedia({ url: c.customerAvatar, title: c.customerName || 'Customer DP' })
+                                : handleSelectChat(c)
+                            }
+                            style={styles.convAvatar}
+                          >
+                            {c.customerAvatar ? (
+                              <Image source={{ uri: c.customerAvatar }} style={styles.convAvatarImg} />
+                            ) : (
+                              <Text style={styles.convAvatarText}>
+                                {c.customerName ? c.customerName[0].toUpperCase() : 'C'}
+                              </Text>
+                            )}
+                          </TouchableOpacity>
                           <View style={{ flex: 1 }}>
                             <Text style={styles.convCustomerName}>{c.customerName}</Text>
-                            <Text style={styles.convLastMsg} numberOfLines={1}>{c.lastMessage}</Text>
+                            <Text style={styles.convLastMsg} numberOfLines={1}>
+                              {customerTypingConvId === c.id ? 'Typing...' : c.lastMessage}
+                            </Text>
                           </View>
                           <Text style={styles.convTime}>{c.time}</Text>
                         </TouchableOpacity>
@@ -1935,7 +2251,31 @@ export default function StoreDashboardScreen() {
                     reviews.map((r, idx) => (
                       <View key={r.id || idx} style={styles.singleReviewCard}>
                         <View style={styles.reviewHeaderRow}>
-                          <Text style={styles.reviewAuthor}>{r.user_name || r.userName || 'Customer'}</Text>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+                            <TouchableOpacity
+                              activeOpacity={0.85}
+                              onPress={() =>
+                                (r.user_avatar || r.avatar_url) &&
+                                setPreviewMedia({
+                                  url: r.user_avatar || r.avatar_url,
+                                  title: r.user_name || r.userName || 'Customer DP',
+                                })
+                              }
+                              style={styles.reviewAvatarCircle}
+                            >
+                              {r.user_avatar || r.avatar_url ? (
+                                <Image
+                                  source={{ uri: r.user_avatar || r.avatar_url }}
+                                  style={styles.reviewAvatarImg}
+                                />
+                              ) : (
+                                <Text style={styles.reviewAvatarFallback}>
+                                  {(r.user_name || r.userName || 'C')[0].toUpperCase()}
+                                </Text>
+                              )}
+                            </TouchableOpacity>
+                            <Text style={styles.reviewAuthor}>{r.user_name || r.userName || 'Customer'}</Text>
+                          </View>
                           <View style={{ flexDirection: 'row', gap: 1 }}>
                             {[1, 2, 3, 4, 5].map((s) => (
                               <Star
@@ -2364,6 +2704,55 @@ export default function StoreDashboardScreen() {
           </View>
         </KeyboardAvoidingView>
       </Modal>
+
+      {/* SELLER CATEGORY / DAILY TIME DROPDOWN PICKER */}
+      <SelectDropdownModal
+        visible={dropdownKind !== null}
+        title={
+          dropdownKind === 'category'
+            ? 'Select Seller Business Category'
+            : dropdownKind === 'open_time'
+              ? 'Select Daily Open Time'
+              : 'Select Daily Close Time'
+        }
+        options={dropdownKind === 'category' ? SELLER_BUSINESS_CATEGORIES : DAILY_TIME_SLOTS}
+        selectedValue={
+          dropdownKind === 'category'
+            ? category
+            : dropdownKind === 'open_time'
+              ? openTime
+              : closeTime
+        }
+        searchable={dropdownKind === 'category'}
+        onSelect={(val) => {
+          if (dropdownKind === 'category') setCategory(val);
+          else if (dropdownKind === 'open_time') setOpenTime(val);
+          else if (dropdownKind === 'close_time') setCloseTime(val);
+        }}
+        onClose={() => setDropdownKind(null)}
+      />
+
+      {/* FULLSCREEN IMAGE / CUSTOMER DP LIGHTBOX */}
+      <Modal visible={!!previewMedia} transparent animationType="fade">
+        <View style={styles.mediaPreviewBackdrop}>
+          <TouchableOpacity
+            style={styles.mediaPreviewClose}
+            onPress={() => setPreviewMedia(null)}
+          >
+            <X size={20} color="#ffffff" />
+          </TouchableOpacity>
+          {previewMedia ? (
+            <View style={styles.mediaPreviewCard}>
+              <Image
+                source={{ uri: previewMedia.url }}
+                style={styles.mediaPreviewImage}
+                resizeMode="contain"
+              />
+              <Text style={styles.mediaPreviewTitle}>{previewMedia.title}</Text>
+            </View>
+          ) : null}
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -2586,24 +2975,28 @@ const styles = StyleSheet.create({
   },
   gpsHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
     marginBottom: 10,
   },
   gpsTitle: {
     fontSize: 12,
     fontWeight: '800',
     color: THEME.ink,
+    flexShrink: 1,
   },
   getGpsBtn: {
     backgroundColor: THEME.ink,
     paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 6,
+    paddingVertical: 6,
+    borderRadius: 8,
+    flexShrink: 0,
   },
   getGpsText: {
     color: '#ffffff',
-    fontSize: 10,
+    fontSize: 10.5,
     fontWeight: '800',
   },
   gpsInput: {
@@ -2628,8 +3021,10 @@ const styles = StyleSheet.create({
   },
   tabHeaderRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
     marginBottom: 14,
   },
   addItemBtn: {
@@ -2640,6 +3035,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 8,
+    flexShrink: 0,
   },
   addItemText: {
     color: '#ffffff',
@@ -2895,12 +3291,128 @@ const styles = StyleSheet.create({
     borderColor: THEME.border,
   },
   convAvatar: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     backgroundColor: THEME.ink,
     alignItems: 'center',
     justifyContent: 'center',
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: THEME.border,
+  },
+  convAvatarImg: {
+    width: '100%',
+    height: '100%',
+  },
+  chatMediaImage: {
+    width: 190,
+    height: 140,
+    borderRadius: 10,
+    marginBottom: 6,
+    backgroundColor: '#e2e8f0',
+  },
+  reviewAvatarCircle: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: THEME.surfaceAlt,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: THEME.border,
+  },
+  reviewAvatarImg: {
+    width: '100%',
+    height: '100%',
+  },
+  reviewAvatarFallback: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: THEME.ink,
+  },
+  mediaPreviewBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.92)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  mediaPreviewClose: {
+    position: 'absolute',
+    top: 46,
+    right: 22,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 10,
+  },
+  mediaPreviewCard: {
+    width: '100%',
+    maxWidth: 460,
+    alignItems: 'center',
+  },
+  mediaPreviewImage: {
+    width: '100%',
+    height: 340,
+    borderRadius: 16,
+  },
+  mediaPreviewTitle: {
+    marginTop: 12,
+    color: '#ffffff',
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  modStatusCard: {
+    marginTop: 6,
+    borderRadius: 8,
+    paddingHorizontal: 7,
+    paddingVertical: 5,
+    borderWidth: 1,
+  },
+  modCardBanned: {
+    backgroundColor: '#fef2f2',
+    borderColor: '#fecaca',
+  },
+  modCardDeactivated: {
+    backgroundColor: '#fff7ed',
+    borderColor: '#fed7aa',
+  },
+  modCardWarned: {
+    backgroundColor: '#fffbeb',
+    borderColor: '#fde68a',
+  },
+  modStatusLabel: {
+    fontSize: 9.5,
+    fontWeight: '900',
+  },
+  modReasonText: {
+    fontSize: 10,
+    color: '#475569',
+    marginTop: 2,
+    lineHeight: 13,
+  },
+  dropdownTrigger: {
+    backgroundColor: THEME.surfaceAlt,
+    borderWidth: 1,
+    borderColor: THEME.border,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 6,
+  },
+  dropdownTriggerText: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: THEME.ink,
+    flexShrink: 1,
   },
   convAvatarText: {
     color: '#ffffff',
@@ -3493,5 +4005,10 @@ const styles = StyleSheet.create({
   bottomNavLabelActive: {
     color: THEME.crimson,
     fontWeight: '700',
+  },
+  typingIndicatorSmall: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: THEME.emerald,
   },
 });

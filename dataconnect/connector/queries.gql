@@ -1,0 +1,158 @@
+# Dukan Bari - GraphQL Queries for Firebase Data Connect
+
+query ListUsers @auth(level: PUBLIC) {
+  users {
+    id
+    email
+    phone
+    fullName
+    role
+    avatarUrl
+    isActive
+    accountStatus
+    deactivatedAt
+    deactivationReason
+    createdAt
+  }
+}
+
+query ListStores @auth(level: PUBLIC) {
+  stores {
+    id
+    ownerId
+    name
+    category
+    address
+    city
+    pincode
+    phone
+    latitude
+    longitude
+    isLiveOpen
+    rating
+    reviewCount
+    bannerUrl
+    logoUrl
+    createdAt
+  }
+}
+
+query GetStore($id: UUID!) @auth(level: PUBLIC) {
+  store(id: $id) {
+    id
+    ownerId
+    name
+    category
+    address
+    city
+    pincode
+    phone
+    latitude
+    longitude
+    isLiveOpen
+    rating
+    reviewCount
+    bannerUrl
+    logoUrl
+    createdAt
+  }
+}
+
+query ListConversations @auth(level: PUBLIC) {
+  conversations {
+    id
+    storeId
+    customerId
+    createdAt
+  }
+}
+
+query ListMessagesByConversation($conversationId: UUID!) @auth(level: PUBLIC) {
+  messages(where: { conversationId: { eq: $conversationId } }, orderBy: [{ createdAt: ASC }]) {
+    id
+    conversationId
+    senderId
+    senderRole
+    text
+    mediaUrl
+    mediaType
+    isRead
+    createdAt
+  }
+}
+
+query GetSubscriptionByUser($userId: UUID!) @auth(level: PUBLIC) {
+  partnerSubscriptions(where: { userId: { eq: $userId } }, limit: 1) {
+    id
+    userId
+    storeId
+    plan
+    planName
+    amount
+    paymentStatus
+    status
+    isPending
+    isDone
+    paymentMethod
+    transactionRef
+    razorpayOrderId
+    razorpayPaymentId
+    razorpaySignature
+    trialStartedAt
+    trialEndsAt
+    activatedAt
+    expiresAt
+    createdAt
+    updatedAt
+  }
+}
+
+query ListPaymentLogs($limit: Int = 200) @auth(level: PUBLIC) {
+  paymentLogs(limit: $limit, orderBy: [{ createdAt: DESC }]) {
+    id
+    userId
+    storeId
+    plan
+    planName
+    amount
+    currency
+    gateway
+    paymentMethod
+    eventType
+    status
+    razorpayOrderId
+    razorpayPaymentId
+    razorpaySignature
+    receipt
+    errorCode
+    errorDescription
+    message
+    rawPayload
+    createdAt
+  }
+}
+
+query ListPaymentLogsByUser($userId: UUID!, $limit: Int = 50) @auth(level: PUBLIC) {
+  paymentLogs(where: { userId: { eq: $userId } }, limit: $limit, orderBy: [{ createdAt: DESC }]) {
+    id
+    userId
+    storeId
+    plan
+    planName
+    amount
+    currency
+    gateway
+    paymentMethod
+    eventType
+    status
+    razorpayOrderId
+    razorpayPaymentId
+    razorpaySignature
+    receipt
+    errorCode
+    errorDescription
+    message
+    rawPayload
+    createdAt
+  }
+}

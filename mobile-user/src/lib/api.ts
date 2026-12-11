@@ -286,6 +286,12 @@ export const api = {
     deleteAccount: async () => {
       return request('/auth/account', { method: 'DELETE' });
     },
+    registerPushToken: async (data: { push_token: string; platform?: string; app_type?: string }) => {
+      return request('/auth/push-token', {
+        method: 'POST',
+        body: JSON.stringify(data),
+      });
+    },
     resetDatabase: async () => {
       return request('/auth/reset-database', { method: 'POST' });
     },
@@ -316,6 +322,8 @@ export const api = {
     getMessages: (id: string) => request(`/conversations/${id}/messages`),
     sendMessage: (id: string, payload: { text?: string; media_url?: string; media_type?: string }) =>
       request(`/conversations/${id}/messages`, { method: 'POST', body: JSON.stringify(payload) }),
+    markSeen: (id: string) =>
+      request(`/conversations/${id}/seen`, { method: 'POST' }),
   },
 
   enquiries: {

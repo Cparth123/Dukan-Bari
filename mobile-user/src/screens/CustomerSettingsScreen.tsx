@@ -39,16 +39,18 @@ import {
   Phone,
   CheckCircle2,
   Camera,
+  RefreshCw,
 } from 'lucide-react-native';
 import * as Location from 'expo-location';
 import * as ImagePicker from 'expo-image-picker';
 import * as Notifications from 'expo-notifications';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { api } from '../lib/api';
+import { StoreListSkeleton, SyncTransactionBanner } from '../components/SkeletonLoader';
 import { THEME } from '../theme/designSystem';
 
 export default function CustomerSettingsScreen({ navigation }: any) {
-  const { user, signOut, updateProfile, deleteAccount } = useAuth();
+  const { user, signOut, refreshUser, updateProfile, deleteAccount } = useAuth();
 
   // Profile Edit State
   const [isEditing, setIsEditing] = useState(false);
@@ -61,6 +63,8 @@ export default function CustomerSettingsScreen({ navigation }: any) {
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [syncingProfile, setSyncingProfile] = useState(false);
+  const [pendingTxn, setPendingTxn] = useState<string | null>(null);
 
   // Settings State
   const [pushEnabled, setPushEnabled] = useState(true);
@@ -151,6 +155,7 @@ export default function CustomerSettingsScreen({ navigation }: any) {
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
         setUploadingAvatar(true);
+        setPendingTxn('Uploading & syncing profile photo...');
         const asset = result.assets[0];
         const payload = asset.base64 ? `data:image/jpeg;base64,${asset.base64}` : asset.uri;
         const uploadRes = await api.upload.image(payload, 'dukan-bari/avatars', avatarUrl);
@@ -164,11 +169,24 @@ export default function CustomerSettingsScreen({ navigation }: any) {
       Alert.alert('Upload Notice', e.message || 'Failed to upload avatar');
     } finally {
       setUploadingAvatar(false);
+      setPendingTxn(null);
+    }
+  };
+
+  const handleSyncProfile = async () => {
+    setSyncingProfile(true);
+    setPendingTxn('Syncing latest account data...');
+    try {
+      await refreshUser();
+    } finally {
+      setSyncingProfile(false);
+      setPendingTxn(null);
     }
   };
 
   const handleRefreshLocation = async () => {
     setRefreshingLocation(true);
+    setPendingTxn('Syncing live device GPS coordinates...');
     try {
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status !== 'granted') {
@@ -187,6 +205,7 @@ export default function CustomerSettingsScreen({ navigation }: any) {
       setCurrentGps('21.1702°N, 72.8311°E (Katargam, Surat)');
     } finally {
       setRefreshingLocation(false);
+      setPendingTxn(null);
     }
   };
 
@@ -196,6 +215,7 @@ export default function CustomerSettingsScreen({ navigation }: any) {
       return;
     }
     setSaving(true);
+    setPendingTxn('Saving profile & address updates...');
     const parsedLat = parseFloat(latitude) || 21.1702;
     const parsedLng = parseFloat(longitude) || 72.8311;
     const { error } = await updateProfile({
@@ -206,6 +226,7 @@ export default function CustomerSettingsScreen({ navigation }: any) {
       longitude: parsedLng,
     });
     setSaving(false);
+    setPendingTxn(null);
     if (error) {
       Alert.alert('Update Failed', error.message || 'Could not update profile');
     } else {
@@ -226,8 +247,10 @@ export default function CustomerSettingsScreen({ navigation }: any) {
           style: 'destructive',
           onPress: async () => {
             setDeleting(true);
+            setPendingTxn('Removing account & synced records...');
             const { error } = await deleteAccount();
             setDeleting(false);
+            setPendingTxn(null);
             if (error) {
               Alert.alert('Deletion Notice', error.message || 'Failed to delete account. Please try again.');
             } else {
@@ -270,12 +293,35 @@ export default function CustomerSettingsScreen({ navigation }: any) {
           <View style={{ width: 28 }} />
         )}
         <Text style={[styles.headerTitle, { fontSize: scaleFont(18) }]} numberOfLines={1}>Profile</Text>
-        <TouchableOpacity
-          style={styles.headerRightBtn}
-          onPress={() => setIsEditing((v) => !v)}
-        >
-          <Text style={styles.headerRightText}>{isEditing ? 'Done' : 'Edit'}</Text>
-        </TouchableOpacity>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <TouchableOpacity
+            onPress={handleSyncProfile}
+            disabled={syncingProfile}
+            style={{
+              width: 32,
+              height: 32,
+              borderRadius: 10,
+              backgroundColor: THEME.surfaceAlt,
+              borderWidth: 1,
+              borderColor: THEME.border,
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+            accessibilityLabel="Sync Account Data"
+          >
+            {syncingProfile ? (
+              <ActivityIndicator size="small" color={THEME.ink} />
+            ) : (
+              <RefreshCw size={15} color={THEME.ink} />
+            )}
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.headerRightBtn}
+            onPress={() => setIsEditing((v) => !v)}
+          >
+            <Text style={styles.headerRightText}>{isEditing ? 'Done' : 'Edit'}</Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
       <KeyboardAvoidingView
@@ -288,6 +334,12 @@ export default function CustomerSettingsScreen({ navigation }: any) {
         keyboardShouldPersistTaps="handled"
       >
         <View style={{ width: '100%', maxWidth: contentMaxWidth, alignSelf: 'center' }}>
+        {pendingTxn && <SyncTransactionBanner label={pendingTxn} />}
+        {syncingProfile ? (
+          <View style={{ marginBottom: 14 }}>
+            <StoreListSkeleton count={1} />
+          </View>
+        ) : null}
         {/* 2. Image-2 Centered Avatar + Personal Info Card */}
         <View style={styles.avatarHero}>
           <View style={styles.avatarWrap}>
@@ -315,7 +367,9 @@ export default function CustomerSettingsScreen({ navigation }: any) {
           <Text style={styles.heroUserName} numberOfLines={1}>{user?.fullName || 'Customer User'}</Text>
           <View style={styles.vipBadge}>
             <Sparkles size={10} color={THEME.amberDark} />
-            <Text style={styles.vipBadgeText}>Verified Customer</Text>
+            <Text style={styles.vipBadgeText}>
+              Account: {user?.accountStatus === 'inactive' ? 'Inactive' : 'Active'}
+            </Text>
           </View>
         </View>
 

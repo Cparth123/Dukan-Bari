@@ -35,11 +35,13 @@ import {
   Heart,
   Tag,
   Sparkles,
+  RefreshCw,
 } from 'lucide-react-native';
 import { api } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { getSocket } from '../lib/socket';
 import InteractiveGoogleRadarMap, { RadarStore } from '../components/InteractiveGoogleRadarMap';
+import { ProductGridSkeleton, SyncTransactionBanner } from '../components/SkeletonLoader';
 import { THEME, RADIUS } from '../theme/designSystem';
 
 const CATEGORY_BANNERS: Record<string, string> = {
@@ -74,6 +76,7 @@ export default function StoreDetailsScreen({ route, navigation }: any) {
   const [products, setProducts] = useState<any[]>(storeData?.products || storeData?.catalog || []);
   const [reviews, setReviews] = useState<any[]>([]);
   const [loading, setLoading] = useState(!storeData);
+  const [syncingStore, setSyncingStore] = useState(false);
   const [selectedProdFilter, setSelectedProdFilter] = useState<'all' | 'in_stock' | 'offers'>('all');
   const [favoriteIds, setFavoriteIds] = useState<Record<string, boolean>>({});
   const [activeProduct, setActiveProduct] = useState<any | null>(null);
@@ -274,6 +277,24 @@ export default function StoreDetailsScreen({ route, navigation }: any) {
   const { height: windowHeight, topInset, bottomInset, isSmallPhone, isTablet, contentMaxWidth, modalMaxWidth, scaleFont } = useResponsive();
   const heroHeight = isSmallPhone ? 240 : isTablet ? 310 : 270;
 
+  const handleManualSync = async () => {
+    const targetId = store?.id || storeId;
+    if (!targetId) return;
+    setSyncingStore(true);
+    try {
+      const [res, prodRes, revRes] = await Promise.all([
+        api.stores.getById(targetId).catch(() => null),
+        api.products.listByStore(targetId).catch(() => ({ products: [] })),
+        api.reviews.listByStore(targetId).catch(() => ({ reviews: [] })),
+      ]);
+      if (res?.store) setStore(res.store);
+      if (prodRes?.products) setProducts(prodRes.products);
+      if (revRes?.reviews) setReviews(revRes.reviews);
+    } finally {
+      setSyncingStore(false);
+    }
+  };
+
   if (loading && !store) {
     return (
       <SafeAreaView style={styles.loadingContainer}>
@@ -354,12 +375,21 @@ export default function StoreDetailsScreen({ route, navigation }: any) {
                 )}
               </View>
 
-              <TouchableOpacity
-                style={styles.heroBackBtn}
-                onPress={() => Alert.alert('Share Store', `Share LocalSetu storefront for ${store?.name}`)}
-              >
-                <Share2 size={17} color={THEME.ink} />
-              </TouchableOpacity>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <TouchableOpacity style={styles.heroBackBtn} onPress={handleManualSync} disabled={syncingStore}>
+                  {syncingStore ? (
+                    <ActivityIndicator size="small" color={THEME.ink} />
+                  ) : (
+                    <RefreshCw size={16} color={THEME.ink} />
+                  )}
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.heroBackBtn}
+                  onPress={() => Alert.alert('Share Store', `Share LocalSetu storefront for ${store?.name}`)}
+                >
+                  <Share2 size={17} color={THEME.ink} />
+                </TouchableOpacity>
+              </View>
             </View>
 
             {/* Editorial Serif Headline + Discover White CTA */}
@@ -434,7 +464,11 @@ export default function StoreDetailsScreen({ route, navigation }: any) {
               </TouchableOpacity>
             </View>
 
-            {displayedProducts.length === 0 ? (
+            {syncingStore && <SyncTransactionBanner label="Syncing products & store updates..." />}
+
+            {loading ? (
+              <ProductGridSkeleton count={4} />
+            ) : displayedProducts.length === 0 ? (
               <View style={styles.emptyCatalogBox}>
                 <Package size={36} color={THEME.mutedLight} />
                 <Text style={styles.emptyCatalogTitle}>No products match this filter</Text>
@@ -570,6 +604,7 @@ export default function StoreDetailsScreen({ route, navigation }: any) {
               onSelectStore={() => {}}
               onChatStore={() => handleOpenChat()}
               height={300}
+              showBottomList={false}
             />
           </View>
 

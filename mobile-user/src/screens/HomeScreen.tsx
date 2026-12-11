@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   View,
   Text,
@@ -14,6 +14,7 @@ import {
   StatusBar,
   KeyboardAvoidingView,
   Image,
+  ActivityIndicator,
 } from 'react-native';
 import { useAuth } from '../context/AuthContext';
 import { useResponsive } from '../utils/responsive';
@@ -34,12 +35,29 @@ import {
   Compass,
   Tag,
   ArrowUpRight,
+  RefreshCw,
+  ShoppingBasket,
+  Milk,
+  Pill,
+  Utensils,
+  Coffee,
+  Scissors,
+  Smartphone,
+  Calculator,
+  Receipt,
+  Scale,
+  Stethoscope,
+  Laptop,
+  Wrench,
+  BookOpen,
+  Briefcase,
 } from 'lucide-react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import { sendChatMessage, getSocket } from '../lib/socket';
 import { api } from '../lib/api';
 import InteractiveGoogleRadarMap from '../components/InteractiveGoogleRadarMap';
+import { StoreListSkeleton, SyncTransactionBanner } from '../components/SkeletonLoader';
 import { THEME, RADIUS } from '../theme/designSystem';
 
 interface ShowcaseProduct {
@@ -87,18 +105,170 @@ export interface StoreItem {
   catalog: CatalogItem[];
 }
 
-const CATEGORIES = [
-  'All',
-  'Grocery & Kirana',
-  'Dairy, Milk & Bakery',
-  'Panipuri & Chaat Lari',
-  'Hair Saloon & Grooming',
-  'Advocate & Legal Services',
-  'Pharmacy & Medical',
-  'Pan Masala & Paan Parlour',
-  'Mochi & Shoe Repair',
-  'Chai Kitli & Nasta Point',
+const CAT_ASSETS = {
+  all: require('../../assets/categories/all_shops.jpg'),
+  grocery: require('../../assets/categories/grocery.jpg'),
+  dairy: require('../../assets/categories/dairy_bakery.jpg'),
+  medical: require('../../assets/categories/pharmacy_medical.jpg'),
+  food: require('../../assets/categories/street_food.jpg'),
+  saloon: require('../../assets/categories/saloon.jpg'),
+  tech: require('../../assets/categories/tech_repair.jpg'),
+  finance: require('../../assets/categories/ca_finance.jpg'),
+};
+
+interface CategoryPillMeta {
+  id: string;
+  label: string;
+  image: any;
+  tint: string;
+  Icon: any;
+  keywords: string[];
+}
+
+const SHOP_CATEGORIES: CategoryPillMeta[] = [
+  { id: 'All', label: 'All Shops', image: CAT_ASSETS.all, tint: '#7F1D1D', Icon: Store, keywords: [] },
+  {
+    id: 'Grocery & Kirana',
+    label: 'Grocery & Kirana',
+    image: CAT_ASSETS.grocery,
+    tint: '#14532D',
+    Icon: ShoppingBasket,
+    keywords: ['grocery', 'kirana', 'general store', 'supermarket', 'provision'],
+  },
+  {
+    id: 'Dairy, Milk & Bakery',
+    label: 'Dairy & Bakery',
+    image: CAT_ASSETS.dairy,
+    tint: '#78350F',
+    Icon: Milk,
+    keywords: ['dairy', 'milk', 'bakery', 'sweet', 'cake'],
+  },
+  {
+    id: 'Pharmacy & Medical',
+    label: 'Pharmacy & Medical',
+    image: CAT_ASSETS.medical,
+    tint: '#0F766E',
+    Icon: Pill,
+    keywords: ['pharmacy', 'medical', 'chemist', 'medicine'],
+  },
+  {
+    id: 'Panipuri & Chaat Lari',
+    label: 'Chaat & Snacks',
+    image: CAT_ASSETS.food,
+    tint: '#9A3412',
+    Icon: Utensils,
+    keywords: ['panipuri', 'chaat', 'fast food', 'snacks', 'restaurant'],
+  },
+  {
+    id: 'Chai Kitli & Nasta Point',
+    label: 'Chai & Nasta',
+    image: CAT_ASSETS.food,
+    tint: '#7C2D12',
+    Icon: Coffee,
+    keywords: ['chai', 'kitli', 'nasta', 'tea', 'cafe'],
+  },
+  {
+    id: 'Electronics & Mobile',
+    label: 'Electronics',
+    image: CAT_ASSETS.tech,
+    tint: '#1E3A8A',
+    Icon: Smartphone,
+    keywords: ['electronic', 'mobile', 'appliance', 'phone'],
+  },
+  {
+    id: 'Hair Saloon & Grooming',
+    label: 'Saloon & Care',
+    image: CAT_ASSETS.saloon,
+    tint: '#581C87',
+    Icon: Scissors,
+    keywords: ['saloon', 'salon', 'grooming', 'barber', 'parlour'],
+  },
+  {
+    id: 'Pan Masala & Paan Parlour',
+    label: 'Paan Parlour',
+    image: CAT_ASSETS.all,
+    tint: '#3F6212',
+    Icon: Store,
+    keywords: ['pan', 'paan', 'masala'],
+  },
+  {
+    id: 'Mochi & Shoe Repair',
+    label: 'Shoe & Repair',
+    image: CAT_ASSETS.tech,
+    tint: '#334155',
+    Icon: Wrench,
+    keywords: ['mochi', 'shoe', 'footwear', 'repair'],
+  },
 ];
+
+const PROFESSIONAL_CATEGORIES: CategoryPillMeta[] = [
+  {
+    id: 'CA & Tax Consultant',
+    label: 'CA & Tax Audit',
+    image: CAT_ASSETS.finance,
+    tint: '#1E293B',
+    Icon: Calculator,
+    keywords: ['ca', 'chartered', 'tax', 'audit', 'income tax'],
+  },
+  {
+    id: 'Accountant & GST',
+    label: 'Accountant & GST',
+    image: CAT_ASSETS.finance,
+    tint: '#0F172A',
+    Icon: Receipt,
+    keywords: ['account', 'gst', 'bookkeep', 'billing', 'itr'],
+  },
+  {
+    id: 'Advocate & Legal Services',
+    label: 'Advocate & Legal',
+    image: CAT_ASSETS.finance,
+    tint: '#4C1D95',
+    Icon: Scale,
+    keywords: ['advocate', 'legal', 'lawyer', 'notary', 'court'],
+  },
+  {
+    id: 'Doctor & Clinic',
+    label: 'Doctor & Clinic',
+    image: CAT_ASSETS.medical,
+    tint: '#065F46',
+    Icon: Stethoscope,
+    keywords: ['doctor', 'clinic', 'hospital', 'dental', 'physio'],
+  },
+  {
+    id: 'Architect & Interior',
+    label: 'Architect & Decor',
+    image: CAT_ASSETS.all,
+    tint: '#831843',
+    Icon: Compass,
+    keywords: ['architect', 'interior', 'civil', 'builder'],
+  },
+  {
+    id: 'IT & Digital Studio',
+    label: 'IT & Web Service',
+    image: CAT_ASSETS.tech,
+    tint: '#1D4ED8',
+    Icon: Laptop,
+    keywords: ['it', 'web', 'software', 'digital', 'computer'],
+  },
+  {
+    id: 'Electrician & AC Repair',
+    label: 'AC & Electrician',
+    image: CAT_ASSETS.tech,
+    tint: '#B45309',
+    Icon: Zap,
+    keywords: ['electrician', 'ac repair', 'plumber', 'technician'],
+  },
+  {
+    id: 'Tutor & Coaching',
+    label: 'Tutor & Classes',
+    image: CAT_ASSETS.finance,
+    tint: '#0369A1',
+    Icon: BookOpen,
+    keywords: ['tutor', 'coach', 'classes', 'tuition', 'education'],
+  },
+];
+
+const ALL_CATEGORY_META: CategoryPillMeta[] = [...SHOP_CATEGORIES, ...PROFESSIONAL_CATEGORIES];
 
 export default function HomeScreen({ navigation, forcedView }: { navigation: any; forcedView?: 'list' | 'radar' | 'deals' }) {
   const { user, signOut } = useAuth();
@@ -107,6 +277,8 @@ export default function HomeScreen({ navigation, forcedView }: { navigation: any
   const [searchQuery, setSearchQuery] = useState('');
   const [maxDistance, setMaxDistance] = useState(5.0);
   const [viewMode, setViewMode] = useState<'list' | 'radar'>(forcedView === 'radar' ? 'radar' : 'list');
+  const [loadingStores, setLoadingStores] = useState(true);
+  const [syncingData, setSyncingData] = useState(false);
 
   useEffect(() => {
     if (forcedView === 'radar') {
@@ -176,6 +348,80 @@ export default function HomeScreen({ navigation, forcedView }: { navigation: any
     } catch {}
   };
 
+  const loadStores = useCallback(async (isManualSync = false) => {
+    if (isManualSync) setSyncingData(true);
+    try {
+      const [res, offersRes] = await Promise.all([
+        api.stores.list(),
+        api.offers.list().catch(() => ({ offers: [] })),
+      ]);
+      const dbStores = res.stores;
+      const dbOffers: any[] = offersRes?.offers || [];
+
+      if (dbStores && dbStores.length > 0) {
+        const mapped: StoreItem[] = dbStores.map((s: any, idx: number) => {
+          const storeOffer = dbOffers.find((o: any) => String(o.store_id) === String(s.id) && o.is_active !== false);
+          const prods = (s.products || []).map((p: any) => ({
+            id: p.id,
+            name: p.name || p.title,
+            price: Number(p.offer_price || p.price) || 0,
+            mrp: p.price ? Number(p.price) : undefined,
+            unit: p.unit || '1 Unit',
+            type: 'product' as const,
+            desc: p.description || '',
+            stockStatus: p.in_stock !== false ? 'In Stock' : 'Out of Stock',
+            imageUrl: p.image_url || p.imageUrl || undefined,
+            image_url: p.image_url || p.imageUrl || undefined,
+          }));
+
+          const showcase = prods.slice(0, 3).map((p: any) => ({
+            name: p.name,
+            price: p.price,
+            weight: p.unit,
+            imageUrl: p.imageUrl,
+            image_url: p.image_url,
+          }));
+
+          return {
+            id: s.id,
+            name: s.name || s.store_name,
+            category: s.category || 'Grocery & Kirana',
+            badgeTitle: s.category || 'Verified Dukandar',
+            address: `${s.address || s.address_line || ''}${s.city ? ', ' + s.city : ''}`,
+            distance: s.distance_km || parseFloat((0.3 + idx * 0.25).toFixed(1)),
+            walkMinutes: Math.round(3 + idx * 2),
+            isOpen: s.is_live_open ?? true,
+            statusBadge: s.is_live_open ? 'OPEN NOW' : 'CLOSED',
+            activeDeal: storeOffer ? `${storeOffer.discount_tag || 'DEAL'}: ${storeOffer.title}` : 'Verified Local Store',
+            phone: s.phone || s.phone_contact || '',
+            rating: Number(s.rating) || 5.0,
+            bannerColor: idx % 3 === 0 ? '#1A1918' : idx % 3 === 1 ? '#31424A' : '#6D2820',
+            banner_url: s.banner_url || s.bannerUrl || undefined,
+            logo_url: s.logo_url || s.logoUrl || undefined,
+            lat: Number(s.latitude) || 21.1702,
+            lng: Number(s.longitude) || 72.8311,
+            latitude: Number(s.latitude) || 21.1702,
+            longitude: Number(s.longitude) || 72.8311,
+            showcaseProducts: showcase.length > 0 ? showcase : [{ name: 'Counter Order & Pickup', price: 0 }],
+            catalog:
+              prods.length > 0
+                ? prods
+                : [{ name: 'Counter Order & Pickup', price: 0, unit: 'Service', type: 'service' as const, desc: 'Direct counter service', stockStatus: 'Available' }],
+          };
+        });
+
+        setStores(mapped);
+      } else {
+        setStores([]);
+      }
+    } catch (e) {
+      console.warn('Failed to load live stores from Backend API:', e);
+    } finally {
+      setLoadingStores(false);
+      setSyncingData(false);
+    }
+  }, []);
+
   useEffect(() => {
     Animated.loop(
       Animated.timing(radarAnim, {
@@ -185,77 +431,7 @@ export default function HomeScreen({ navigation, forcedView }: { navigation: any
       })
     ).start();
 
-    async function loadStores() {
-      try {
-        const [res, offersRes] = await Promise.all([
-          api.stores.list(),
-          api.offers.list().catch(() => ({ offers: [] })),
-        ]);
-        const dbStores = res.stores;
-        const dbOffers: any[] = offersRes?.offers || [];
-
-        if (dbStores && dbStores.length > 0) {
-          const mapped: StoreItem[] = dbStores.map((s: any, idx: number) => {
-            const storeOffer = dbOffers.find((o: any) => String(o.store_id) === String(s.id) && o.is_active !== false);
-            const prods = (s.products || []).map((p: any) => ({
-              id: p.id,
-              name: p.name || p.title,
-              price: Number(p.offer_price || p.price) || 0,
-              mrp: p.price ? Number(p.price) : undefined,
-              unit: p.unit || '1 Unit',
-              type: 'product' as const,
-              desc: p.description || '',
-              stockStatus: p.in_stock !== false ? 'In Stock' : 'Out of Stock',
-              imageUrl: p.image_url || p.imageUrl || undefined,
-              image_url: p.image_url || p.imageUrl || undefined,
-            }));
-
-            const showcase = prods.slice(0, 3).map((p: any) => ({
-              name: p.name,
-              price: p.price,
-              weight: p.unit,
-              imageUrl: p.imageUrl,
-              image_url: p.image_url,
-            }));
-
-            return {
-              id: s.id,
-              name: s.name || s.store_name,
-              category: s.category || 'Grocery & Kirana',
-              badgeTitle: s.category || 'Verified Dukandar',
-              address: `${s.address || s.address_line || ''}${s.city ? ', ' + s.city : ''}`,
-              distance: s.distance_km || parseFloat((0.3 + idx * 0.25).toFixed(1)),
-              walkMinutes: Math.round(3 + idx * 2),
-              isOpen: s.is_live_open ?? true,
-              statusBadge: s.is_live_open ? 'OPEN NOW' : 'CLOSED',
-              activeDeal: storeOffer ? `${storeOffer.discount_tag || 'DEAL'}: ${storeOffer.title}` : 'Verified Local Store',
-              phone: s.phone || s.phone_contact || '',
-              rating: Number(s.rating) || 5.0,
-              bannerColor: idx % 3 === 0 ? '#1A1918' : idx % 3 === 1 ? '#31424A' : '#6D2820',
-              banner_url: s.banner_url || s.bannerUrl || undefined,
-              logo_url: s.logo_url || s.logoUrl || undefined,
-              lat: Number(s.latitude) || 21.1702,
-              lng: Number(s.longitude) || 72.8311,
-              latitude: Number(s.latitude) || 21.1702,
-              longitude: Number(s.longitude) || 72.8311,
-              showcaseProducts: showcase.length > 0 ? showcase : [{ name: 'Counter Order & Pickup', price: 0 }],
-              catalog:
-                prods.length > 0
-                  ? prods
-                  : [{ name: 'Counter Order & Pickup', price: 0, unit: 'Service', type: 'service' as const, desc: 'Direct counter service', stockStatus: 'Available' }],
-            };
-          });
-
-          setStores(mapped);
-        } else {
-          setStores([]);
-        }
-      } catch (e) {
-        console.warn('Failed to load live stores from Backend API:', e);
-      }
-    }
-
-    loadStores();
+    loadStores(false);
 
     let socketRef: any = null;
     const handleLiveRefresh = () => {
@@ -395,8 +571,17 @@ export default function HomeScreen({ navigation, forcedView }: { navigation: any
     };
   }, [user?.id]);
 
+  const selectedCategoryMeta = ALL_CATEGORY_META.find((c) => c.id === selectedCategory);
+
   const baseFiltered = stores.filter((s) => {
-    const matchesCategory = selectedCategory === 'All' || s.category === selectedCategory;
+    const storeCatLower = (s.category || '').toLowerCase();
+    const matchesCategory =
+      selectedCategory === 'All' ||
+      s.category === selectedCategory ||
+      Boolean(
+        selectedCategoryMeta &&
+          selectedCategoryMeta.keywords.some((kw) => storeCatLower.includes(kw))
+      );
     const matchesDistance = s.distance <= maxDistance;
     const matchesSearch =
       s.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -488,6 +673,19 @@ export default function HomeScreen({ navigation, forcedView }: { navigation: any
             </View>
 
             <View style={styles.userActions}>
+              <TouchableOpacity
+                style={styles.iconCircleBtn}
+                onPress={() => loadStores(true)}
+                disabled={syncingData}
+                accessibilityLabel="Sync Stores"
+              >
+                {syncingData ? (
+                  <ActivityIndicator size="small" color={THEME.crimson} />
+                ) : (
+                  <RefreshCw size={17} color={THEME.ink} />
+                )}
+              </TouchableOpacity>
+
               <TouchableOpacity
                 style={styles.iconCircleBtn}
                 onPress={() => setViewMode(viewMode === 'list' ? 'radar' : 'list')}
@@ -607,16 +805,21 @@ export default function HomeScreen({ navigation, forcedView }: { navigation: any
             }
             onSelectStore={(st) => {
               if (st) {
-                const found = stores.find((s) => s.id === st.id);
-                if (found) navigation.navigate('StoreDetails', { storeId: found.id, storeData: found });
+                const found = stores.find((s) => s.id === st.id) || null;
+                setSelectedStore(found);
               } else {
                 setSelectedStore(null);
               }
+            }}
+            onOpenDetails={(st) => {
+              const found = stores.find((s) => s.id === st.id);
+              if (found) navigation.navigate('StoreDetails', { storeId: found.id, storeData: found });
             }}
             onChatStore={(st) => {
               navigation.navigate('Chat', { storeId: st.id, storeName: st.name, storePhone: st.phone });
             }}
             onSwitchToList={() => setViewMode('list')}
+            showBottomList={true}
           />
         </ScrollView>
       ) : (
@@ -733,19 +936,88 @@ export default function HomeScreen({ navigation, forcedView }: { navigation: any
             </ScrollView>
           </View>
 
-          {/* Category Filter Pills */}
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 14 }}>
-            {CATEGORIES.map((cat) => (
-              <TouchableOpacity
-                key={cat}
-                onPress={() => setSelectedCategory(cat)}
-                style={[styles.categoryChip, selectedCategory === cat && styles.categoryChipActive]}
-              >
-                <Text style={[styles.categoryChipText, selectedCategory === cat && styles.categoryChipTextActive]}>
-                  {cat}
-                </Text>
+          {/* Line 1: Daily Shops & Markets with Background Images & Icons */}
+          <Text style={styles.catGroupLabel}>SHOPS & DAILY MARKETS</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 10 }}>
+            {SHOP_CATEGORIES.map((cat) => {
+              const IconComp = cat.Icon;
+              const isSelected = selectedCategory === cat.id;
+              return (
+                <TouchableOpacity
+                  key={cat.id}
+                  activeOpacity={0.86}
+                  onPress={() => setSelectedCategory(cat.id)}
+                  style={[
+                    styles.catImageCard,
+                    { backgroundColor: cat.tint },
+                    isSelected && styles.catImageCardActive,
+                  ]}
+                >
+                  <Image source={cat.image} style={styles.catImageBg} resizeMode="cover" />
+                  <View
+                    style={[
+                      styles.catImageScrim,
+                      isSelected && styles.catImageScrimActive,
+                    ]}
+                  />
+                  <View style={styles.catImageTopRow}>
+                    <View style={[styles.catIconBadge, isSelected && styles.catIconBadgeActive]}>
+                      <IconComp size={13} color={isSelected ? THEME.crimson : '#ffffff'} />
+                    </View>
+                  </View>
+                  <Text style={styles.catImageLabel} numberOfLines={2}>
+                    {cat.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+
+          {/* Line 2: Professional Shops & Service Providers (CA, Accountant, Advocate, Doctor, etc.) */}
+          <View style={styles.catGroupHeadRow}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+              <Briefcase size={11} color={THEME.crimson} />
+              <Text style={styles.catGroupLabel}>PROFESSIONAL SHOPS & SERVICE PROVIDERS</Text>
+            </View>
+            {selectedCategory !== 'All' && (
+              <TouchableOpacity onPress={() => setSelectedCategory('All')}>
+                <Text style={styles.catClearLink}>Reset All</Text>
               </TouchableOpacity>
-            ))}
+            )}
+          </View>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 14 }}>
+            {PROFESSIONAL_CATEGORIES.map((cat) => {
+              const IconComp = cat.Icon;
+              const isSelected = selectedCategory === cat.id;
+              return (
+                <TouchableOpacity
+                  key={cat.id}
+                  activeOpacity={0.86}
+                  onPress={() => setSelectedCategory(cat.id)}
+                  style={[
+                    styles.catImageCard,
+                    { backgroundColor: cat.tint },
+                    isSelected && styles.catImageCardActive,
+                  ]}
+                >
+                  <Image source={cat.image} style={styles.catImageBg} resizeMode="cover" />
+                  <View
+                    style={[
+                      styles.catImageScrim,
+                      isSelected && styles.catImageScrimActive,
+                    ]}
+                  />
+                  <View style={styles.catImageTopRow}>
+                    <View style={[styles.catIconBadge, isSelected && styles.catIconBadgeActive]}>
+                      <IconComp size={13} color={isSelected ? THEME.crimson : '#ffffff'} />
+                    </View>
+                  </View>
+                  <Text style={styles.catImageLabel} numberOfLines={2}>
+                    {cat.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
           </ScrollView>
 
           {/* Section Heading */}
@@ -772,7 +1044,11 @@ export default function HomeScreen({ navigation, forcedView }: { navigation: any
           )}
 
           {/* Stores Feed */}
-          {filteredStores.length === 0 ? (
+          {syncingData && !loadingStores && <SyncTransactionBanner label="Syncing nearby stores & offers..." />}
+
+          {loadingStores ? (
+            <StoreListSkeleton count={3} />
+          ) : filteredStores.length === 0 ? (
             <View style={styles.emptyStoreBox}>
               <Store size={40} color={THEME.mutedLight} />
               <Text style={styles.emptyStoreTitle}>No Dukans Found in {maxDistance} km</Text>
@@ -1382,6 +1658,77 @@ const styles = StyleSheet.create({
   },
   categoryChipTextActive: {
     color: '#ffffff',
+  },
+  catGroupHeadRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 6,
+    marginTop: 2,
+  },
+  catGroupLabel: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    color: THEME.muted,
+    letterSpacing: 0.7,
+    marginBottom: 6,
+  },
+  catClearLink: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: THEME.crimson,
+  },
+  catImageCard: {
+    width: 118,
+    height: 68,
+    borderRadius: 14,
+    marginRight: 9,
+    overflow: 'hidden',
+    padding: 8,
+    justifyContent: 'space-between',
+    borderWidth: 1.5,
+    borderColor: 'rgba(15, 23, 42, 0.14)',
+  },
+  catImageCardActive: {
+    borderColor: THEME.crimson,
+    borderWidth: 2,
+  },
+  catImageBg: {
+    ...StyleSheet.absoluteFillObject,
+    width: '100%',
+    height: '100%',
+  },
+  catImageScrim: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(15, 23, 42, 0.54)',
+  },
+  catImageScrimActive: {
+    backgroundColor: 'rgba(139, 30, 36, 0.72)',
+  },
+  catImageTopRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  catIconBadge: {
+    width: 24,
+    height: 24,
+    borderRadius: 8,
+    backgroundColor: 'rgba(255, 255, 255, 0.22)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  catIconBadgeActive: {
+    backgroundColor: '#ffffff',
+  },
+  catImageLabel: {
+    fontSize: 11.5,
+    fontWeight: '800',
+    color: '#ffffff',
+    lineHeight: 14,
+    textShadowColor: 'rgba(0, 0, 0, 0.5)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 2,
   },
   storeList: {
     flex: 1,

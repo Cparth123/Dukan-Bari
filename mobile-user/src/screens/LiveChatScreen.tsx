@@ -13,17 +13,19 @@ import {
   Alert,
   StatusBar,
 } from 'react-native';
-import { ArrowLeft, Send, Sparkles, MessageCircle, Clock, ShieldCheck } from 'lucide-react-native';
+import { ArrowLeft, Send, Sparkles, RefreshCw, Check, CheckCheck } from 'lucide-react-native';
 import { THEME } from '../theme/designSystem';
 import { useAuth } from '../context/AuthContext';
 import { useResponsive } from '../utils/responsive';
-import { getSocket, sendChatMessage, joinConversation } from '../lib/socket';
+import { getSocket, sendChatMessage, emitTyping, emitStopTyping, emitMarkSeen } from '../lib/socket';
 import { api } from '../lib/api';
+import { SkeletonBox } from '../components/SkeletonLoader';
 
 interface ChatMsg {
   id: string;
   sender_role: 'customer' | 'dukandar';
   text: string;
+  is_read?: boolean;
   created_at: string;
   time?: string;
 }
@@ -36,8 +38,30 @@ export default function LiveChatScreen({ route, navigation }: any) {
   const [messages, setMessages] = useState<ChatMsg[]>([]);
   const [inputText, setInputText] = useState(initialMsg || '');
   const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
   const [sending, setSending] = useState(false);
+  const [isPartnerTyping, setIsPartnerTyping] = useState(false);
   const scrollRef = useRef<ScrollView>(null);
+  const typingTimeoutRef = useRef<any>(null);
+  const convIdRef = useRef<string | null>(null);
+
+  const loadChatMessages = async (convId: string) => {
+    const msgRes = await api.conversations.getMessages(convId).catch(() => ({ messages: [] }));
+    if (msgRes?.messages) {
+      setMessages(
+        msgRes.messages.map((m: any) => ({
+          id: m.id,
+          sender_role: m.sender_role || (m.sender_id === user?.id ? 'customer' : 'dukandar'),
+          text: m.text,
+          is_read: Boolean(m.is_read),
+          created_at: m.created_at || new Date().toISOString(),
+          time: new Date(m.created_at || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        }))
+      );
+      emitMarkSeen(convId).catch(() => {});
+      api.conversations.markSeen(convId).catch(() => {});
+    }
+  };
 
   useEffect(() => {
     let isMounted = true;
@@ -50,59 +74,51 @@ export default function LiveChatScreen({ route, navigation }: any) {
           return;
         }
 
-        // 1. Create or Find existing Conversation for this Store
         const convRes = await api.conversations.create(storeId).catch(() => null);
         const conv = convRes?.conversation;
         const convId = conv?.id || `conv_${storeId}_${user?.id || 'guest'}`;
+        convIdRef.current = convId;
 
         if (isMounted) {
           setConversationId(convId);
         }
 
-        // 2. Load past messages
         if (conv?.id) {
-          const msgRes = await api.conversations.getMessages(conv.id).catch(() => ({ messages: [] }));
-          if (msgRes?.messages && isMounted) {
-            setMessages(
-              msgRes.messages.map((m: any) => ({
-                id: m.id,
-                sender_role: m.sender_role || (m.sender_id === user?.id ? 'customer' : 'dukandar'),
-                text: m.text,
-                created_at: m.created_at || new Date().toISOString(),
-                time: new Date(m.created_at || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-              }))
-            );
-          }
-        } else {
-          // Initial greeting
-          if (isMounted) {
-            setMessages([
-              {
-                id: 'init-1',
-                sender_role: 'dukandar',
-                text: `Namaste! Welcome to ${storeName || 'our shop'}. How can we assist you with our products or counter services today?`,
-                created_at: new Date().toISOString(),
-                time: 'Just now',
-              },
-            ]);
-          }
+          await loadChatMessages(conv.id);
+        } else if (isMounted) {
+          setMessages([
+            {
+              id: 'init-1',
+              sender_role: 'dukandar',
+              text: `Namaste! Welcome to ${storeName || 'our shop'}. How can we assist you with our products or counter services today?`,
+              is_read: true,
+              created_at: new Date().toISOString(),
+              time: 'Just now',
+            },
+          ]);
         }
 
-        // 3. Connect Socket.IO
         socket = await getSocket();
         socket.emit('join_conversation', convId);
+        if (user?.id) socket.emit('join_user', user.id);
+        emitMarkSeen(convId).catch(() => {});
 
         const handleIncoming = (newMsg: any) => {
           if (!isMounted) return;
+          if (newMsg.conversation_id && String(newMsg.conversation_id) !== String(convId)) return;
           const incomingRole = newMsg.sender_role || (newMsg.sender_id === user?.id ? 'customer' : 'dukandar');
           const incomingText = newMsg.text || newMsg.content;
           if (!incomingText) return;
 
+          if (incomingRole === 'dukandar') {
+            setIsPartnerTyping(false);
+            emitMarkSeen(convId).catch(() => {});
+            api.conversations.markSeen(convId).catch(() => {});
+          }
+
           setMessages((prev) => {
-            // Deduplicate if already present by ID
             if (newMsg.id && prev.some((m) => m.id === newMsg.id)) return prev;
 
-            // If an optimistic temp message exists matching text & role, replace it with confirmed message
             const tempIdx = prev.findIndex(
               (m) => m.id.startsWith('temp_') && m.text === incomingText && m.sender_role === incomingRole
             );
@@ -112,6 +128,7 @@ export default function LiveChatScreen({ route, navigation }: any) {
                 id: newMsg.id || updated[tempIdx].id,
                 sender_role: incomingRole,
                 text: incomingText,
+                is_read: Boolean(newMsg.is_read),
                 created_at: newMsg.created_at || new Date().toISOString(),
                 time: new Date(newMsg.created_at || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
               };
@@ -124,6 +141,7 @@ export default function LiveChatScreen({ route, navigation }: any) {
                 id: newMsg.id || String(Date.now()),
                 sender_role: incomingRole,
                 text: incomingText,
+                is_read: Boolean(newMsg.is_read),
                 created_at: newMsg.created_at || new Date().toISOString(),
                 time: new Date(newMsg.created_at || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
               },
@@ -132,8 +150,32 @@ export default function LiveChatScreen({ route, navigation }: any) {
           setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 100);
         };
 
-        // Listen ONLY to single canonical 'new_message' event
+        const handleTyping = (ev: any) => {
+          if (!isMounted || !ev) return;
+          if (ev.conversation_id && String(ev.conversation_id) !== String(convId)) return;
+          if (ev.sender_role === 'dukandar') setIsPartnerTyping(true);
+        };
+
+        const handleStopTyping = (ev: any) => {
+          if (!isMounted || !ev) return;
+          if (ev.conversation_id && String(ev.conversation_id) !== String(convId)) return;
+          if (ev.sender_role === 'dukandar') setIsPartnerTyping(false);
+        };
+
+        const handleMessagesSeen = (ev: any) => {
+          if (!isMounted || !ev) return;
+          if (ev.conversation_id && String(ev.conversation_id) !== String(convId)) return;
+          if (ev.viewer_role === 'dukandar' || ev.reader_id !== user?.id) {
+            setMessages((prev) =>
+              prev.map((m) => (m.sender_role === 'customer' ? { ...m, is_read: true } : m))
+            );
+          }
+        };
+
         socket.on('new_message', handleIncoming);
+        socket.on('user_typing', handleTyping);
+        socket.on('user_stop_typing', handleStopTyping);
+        socket.on('messages_seen', handleMessagesSeen);
       } catch (err) {
         console.warn('Chat init notice:', err);
       } finally {
@@ -145,14 +187,40 @@ export default function LiveChatScreen({ route, navigation }: any) {
 
     return () => {
       isMounted = false;
+      if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
       if (socket) {
         socket.off('new_message');
-        if (conversationId) {
-          socket.emit('leave_conversation', conversationId);
+        socket.off('user_typing');
+        socket.off('user_stop_typing');
+        socket.off('messages_seen');
+        if (convIdRef.current) {
+          emitStopTyping(convIdRef.current).catch(() => {});
+          socket.emit('leave_conversation', convIdRef.current);
         }
       }
     };
   }, [storeId]);
+
+  const handleManualSync = async () => {
+    if (!convIdRef.current) return;
+    setSyncing(true);
+    try {
+      await loadChatMessages(convIdRef.current);
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const handleTextChange = (val: string) => {
+    setInputText(val);
+    const activeConvId = convIdRef.current || conversationId;
+    if (!activeConvId) return;
+    emitTyping(activeConvId, user?.fullName).catch(() => {});
+    if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+    typingTimeoutRef.current = setTimeout(() => {
+      emitStopTyping(activeConvId).catch(() => {});
+    }, 1600);
+  };
 
   const handleSend = async (customText?: string) => {
     const textToSend = (customText || inputText).trim();
@@ -160,24 +228,24 @@ export default function LiveChatScreen({ route, navigation }: any) {
 
     setInputText('');
     setSending(true);
+    const convId = convIdRef.current || conversationId || `conv_${storeId}_${user?.id || 'guest'}`;
+    if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+    emitStopTyping(convId).catch(() => {});
 
     const tempId = `temp_${Date.now()}`;
     const newMsgObj: ChatMsg = {
       id: tempId,
       sender_role: 'customer',
       text: textToSend,
+      is_read: false,
       created_at: new Date().toISOString(),
       time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     };
 
-    // Optimistic UI update
     setMessages((prev) => [...prev, newMsgObj]);
     setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 100);
 
     try {
-      const convId = conversationId || `conv_${storeId}`;
-
-      // Emit live Socket.IO (socket handles DB persistence automatically)
       await sendChatMessage({
         conversationId: convId,
         content: textToSend,
@@ -215,10 +283,19 @@ export default function LiveChatScreen({ route, navigation }: any) {
             {storeName || 'Shopkeeper Chat'}
           </Text>
           <View style={styles.liveIndicatorRow}>
-            <View style={styles.liveDot} />
-            <Text style={styles.liveStatusText}>Direct Socket Live Active</Text>
+            <View style={[styles.liveDot, isPartnerTyping && { backgroundColor: THEME.amber }]} />
+            <Text style={styles.liveStatusText}>
+              {isPartnerTyping ? 'Shopkeeper is typing...' : 'Direct Socket Live Active'}
+            </Text>
           </View>
         </View>
+        <TouchableOpacity style={styles.backBtn} onPress={handleManualSync} disabled={syncing}>
+          {syncing ? (
+            <ActivityIndicator size="small" color="#ffffff" />
+          ) : (
+            <RefreshCw size={18} color="#ffffff" />
+          )}
+        </TouchableOpacity>
       </View>
 
       <KeyboardAvoidingView
@@ -227,9 +304,10 @@ export default function LiveChatScreen({ route, navigation }: any) {
       >
         {/* 2. Messages List */}
         {loading ? (
-          <View style={styles.loadingBox}>
-            <ActivityIndicator size="large" color={THEME.crimson} />
-            <Text style={styles.loadingText}>Opening secure live socket...</Text>
+          <View style={{ padding: 16, gap: 12, flex: 1 }}>
+            <SkeletonBox width="70%" height={48} borderRadius={16} />
+            <SkeletonBox width="62%" height={48} borderRadius={16} style={{ alignSelf: 'flex-end' }} />
+            <SkeletonBox width="78%" height={54} borderRadius={16} />
           </View>
         ) : (
           <ScrollView
@@ -261,18 +339,41 @@ export default function LiveChatScreen({ route, navigation }: any) {
                     >
                       {m.text}
                     </Text>
-                    <Text
-                      style={[
-                        styles.timeText,
-                        isMe ? styles.timeTextMe : styles.timeTextOther,
-                      ]}
-                    >
-                      {m.time || 'Just now'}
-                    </Text>
+                    <View style={styles.metaFooterRow}>
+                      <Text
+                        style={[
+                          styles.timeText,
+                          isMe ? styles.timeTextMe : styles.timeTextOther,
+                        ]}
+                      >
+                        {m.time || 'Just now'}
+                      </Text>
+                      {isMe && (
+                        <View style={styles.seenWrap}>
+                          {m.is_read ? (
+                            <>
+                              <CheckCheck size={12} color={THEME.amber} />
+                              <Text style={styles.seenText}>Seen</Text>
+                            </>
+                          ) : (
+                            <Check size={12} color="#B8B3A8" />
+                          )}
+                        </View>
+                      )}
+                    </View>
                   </View>
                 </View>
               );
             })}
+            {isPartnerTyping && (
+              <View style={[styles.messageRow, styles.messageRowOther]}>
+                <View style={[styles.bubble, styles.bubbleOther]}>
+                  <Text style={[styles.bubbleText, styles.bubbleTextOther, { fontStyle: 'italic', color: THEME.muted }]}>
+                    Shopkeeper is typing...
+                  </Text>
+                </View>
+              </View>
+            )}
           </ScrollView>
         )}
 
@@ -299,7 +400,7 @@ export default function LiveChatScreen({ route, navigation }: any) {
             placeholder="Ask price quote, consultation or pickup..."
             placeholderTextColor="#94a3b8"
             value={inputText}
-            onChangeText={setInputText}
+            onChangeText={handleTextChange}
             multiline
           />
           <TouchableOpacity
@@ -484,6 +585,23 @@ const styles = StyleSheet.create({
   },
   sendBtnDisabled: {
     backgroundColor: '#C9C4BA',
+  },
+  metaFooterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 5,
+    marginTop: 4,
+  },
+  seenWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+  },
+  seenText: {
+    fontSize: 9.5,
+    fontWeight: '700',
+    color: THEME.amber,
   },
 });
 

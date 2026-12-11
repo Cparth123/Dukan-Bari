@@ -1,0 +1,152 @@
+# Dukan Bari - Firebase Data Connect Schema (SQL Connect)
+# Service: dukan-bari-service
+# Location: asia-east1
+
+type User @table {
+  email: String
+  phone: String
+  fullName: String!
+  role: String!
+  avatarUrl: String
+  isActive: Boolean @default(value: true)
+  accountStatus: String @default(value: "active")
+  deactivatedAt: Timestamp
+  deactivationReason: String
+  createdAt: Timestamp @default(expr: "request.time")
+}
+
+type Store @table {
+  owner: User!
+  name: String!
+  category: String!
+  businessOfferingType: String
+  address: String
+  state: String
+  city: String
+  pincode: String
+  phone: String
+  whatsappNumber: String
+  standardOpenTime: String
+  standardCloseTime: String
+  specialScheduleDate: String
+  specialScheduleNote: String
+  latitude: Float
+  longitude: Float
+  isLiveOpen: Boolean!
+  rating: Float
+  reviewCount: Int
+  bannerUrl: String
+  logoUrl: String
+  description: String
+  createdAt: Timestamp @default(expr: "request.time")
+}
+
+type Product @table {
+  store: Store!
+  name: String!
+  description: String
+  price: Float!
+  salePrice: Float
+  category: String
+  imageUrl: String
+  inStock: Boolean!
+  moderationStatus: String @default(value: "active")
+  moderationReason: String
+  warningCount: Int @default(value: 0)
+  moderatedAt: Timestamp
+  createdAt: Timestamp @default(expr: "request.time")
+}
+
+type Offer @table {
+  store: Store!
+  title: String!
+  description: String
+  discountTag: String
+  radiusKm: Float
+  isActive: Boolean!
+  createdAt: Timestamp @default(expr: "request.time")
+}
+
+type Enquiry @table {
+  customer: User!
+  category: String
+  query: String!
+  description: String
+  budget: Float
+  latitude: Float
+  longitude: Float
+  radiusKm: Float
+  status: String!
+  createdAt: Timestamp @default(expr: "request.time")
+}
+
+type StoreReview @table {
+  store: Store!
+  user: User!
+  userName: String!
+  rating: Int!
+  comment: String
+  createdAt: Timestamp @default(expr: "request.time")
+}
+
+type Conversation @table {
+  store: Store!
+  customer: User!
+  createdAt: Timestamp @default(expr: "request.time")
+}
+
+type Message @table {
+  conversation: Conversation!
+  sender: User!
+  senderRole: String!
+  text: String!
+  mediaUrl: String
+  mediaType: String
+  isRead: Boolean @default(value: false)
+  createdAt: Timestamp @default(expr: "request.time")
+}
+
+type PartnerSubscription @table(name: "subscriptions") {
+  user: User!
+  store: Store
+  plan: String!
+  planName: String!
+  amount: Float!
+  paymentStatus: String!
+  status: String!
+  isPending: Boolean!
+  isDone: Boolean!
+  paymentMethod: String
+  transactionRef: String
+  razorpayOrderId: String
+  razorpayPaymentId: String
+  razorpaySignature: String
+  trialStartedAt: Timestamp!
+  trialEndsAt: Timestamp!
+  activatedAt: Timestamp
+  expiresAt: Timestamp!
+  createdAt: Timestamp @default(expr: "request.time")
+  updatedAt: Timestamp @default(expr: "request.time")
+}
+
+type PaymentLog @table(name: "payment_logs") {
+  user: User!
+  store: Store
+  plan: String!
+  planName: String!
+  amount: Float!
+  currency: String!
+  gateway: String!
+  paymentMethod: String
+  eventType: String!
+  status: String!
+  razorpayOrderId: String
+  razorpayPaymentId: String
+  razorpaySignature: String
+  receipt: String
+  errorCode: String
+  errorDescription: String
+  message: String
+  rawPayload: String
+  createdAt: Timestamp @default(expr: "request.time")
+}

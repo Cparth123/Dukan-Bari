@@ -1,7 +1,8 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { api, removeStoredToken, clearAllAppData } from '../lib/api';
+import { api, getStoredToken, removeStoredToken, clearAllAppData } from '../lib/api';
 import { toggleStoreLiveStatus as socketToggleLiveStatus, disconnectSocket } from '../lib/socket';
+import { initializeNotifications } from '../utils/notifications';
 
 export interface StoreProfile {
   id: string;
@@ -143,7 +144,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   useEffect(() => {
     const initAuth = async () => {
+      const startTs = Date.now();
       try {
+        const storedToken = await getStoredToken();
+        if (!storedToken) {
+          await clearAllAppData();
+          setStore(null);
+          setSubscription(null);
+          return;
+        }
         // Verify with backend first
         const res = await api.auth.me().catch(() => null);
         if (res?.user && res?.store) {
@@ -156,8 +165,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           const mapped = mapStoreProfile(res.store, res.user);
           setStore(mapped);
           setSubscription(res.subscription || buildFallbackSubscription(mapped.createdAt));
+          initializeNotifications('shopkeeper').catch(() => {});
         } else {
-          // If backend says user/store not found (DB cleared or session expired), purge all stale local cache!
+          // If backend says user/store not found (DB cleared, deactivated, or session expired), purge stale cache
           await clearAllAppData();
           setStore(null);
           setSubscription(null);
@@ -168,6 +178,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setStore(null);
         setSubscription(null);
       } finally {
+        const elapsed = Date.now() - startTs;
+        if (elapsed < 650) {
+          await new Promise((r) => setTimeout(r, 650 - elapsed));
+        }
         setLoading(false);
       }
     };
@@ -200,6 +214,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const mapped = mapStoreProfile(res.store || {}, res.user || {});
         setStore(mapped);
         setSubscription(res.subscription || buildFallbackSubscription(mapped.createdAt));
+        initializeNotifications('shopkeeper').catch(() => {});
       }
       setLoading(false);
       return { error: null };
@@ -356,6 +371,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const mapped = mapStoreProfile(res.store || {}, res.user || {});
         setStore(mapped);
         setSubscription(res.subscription || buildFallbackSubscription(mapped.createdAt));
+        initializeNotifications('shopkeeper').catch(() => {});
       }
       return { error: null };
     } catch (err: any) {

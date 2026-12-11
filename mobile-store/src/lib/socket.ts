@@ -86,6 +86,21 @@ export const sendChatMessage = async (payload: {
   });
 };
 
+export const emitTyping = async (conversationId: string, userName?: string) => {
+  const socket = await getSocket();
+  socket.emit('typing', { conversation_id: conversationId, sender_role: 'dukandar', userName });
+};
+
+export const emitStopTyping = async (conversationId: string) => {
+  const socket = await getSocket();
+  socket.emit('stop_typing', { conversation_id: conversationId, sender_role: 'dukandar' });
+};
+
+export const emitMarkSeen = async (conversationId: string) => {
+  const socket = await getSocket();
+  socket.emit('mark_seen', { conversation_id: conversationId, viewer_role: 'dukandar' });
+};
+
 export const disconnectSocket = () => {
   if (socketInstance) {
     socketInstance.disconnect();

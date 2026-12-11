@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Home, MapPin, Tag, User } from 'lucide-react-native';
 import { useAuth } from '../context/AuthContext';
 import { THEME } from '../theme/designSystem';
+import SplashLogoScreen from '../components/SplashLogoScreen';
 import LoginScreen from '../screens/LoginScreen';
 import OtpVerificationScreen from '../screens/OtpVerificationScreen';
 import HomeScreen from '../screens/HomeScreen';
@@ -94,7 +95,11 @@ function CustomerTabs() {
 }
 
 export default function CustomerNavigator() {
-  const { user } = useAuth();
+  const { user, loading } = useAuth();
+
+  if (loading) {
+    return <SplashLogoScreen title="LocalSetu" subtitle="Checking token & verifying account..." />;
+  }
 
   return (
     <Stack.Navigator screenOptions={{ headerShown: false }}>

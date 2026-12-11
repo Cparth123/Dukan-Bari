@@ -35,18 +35,11 @@ import {
   RotateCcw,
   Eye,
   EyeOff,
+  ChevronDown,
 } from 'lucide-react-native';
+import SelectDropdownModal, { SELLER_BUSINESS_CATEGORIES } from '../components/SelectDropdownModal';
 
-const CATEGORIES = [
-  'Dairy, Milk & Bakery',
-  'Grocery & Kirana',
-  'Fast Food & Snacks',
-  'Panipuri & Chaat Lari',
-  'Electronics & Mobile',
-  'Pharmacy & Medical',
-  'Advocate & Legal Services',
-  'Hair Saloon & Grooming',
-];
+const CATEGORIES = SELLER_BUSINESS_CATEGORIES;
 
 export default function LoginScreen({ navigation }: any) {
   const { signIn, completeAuthSession } = useAuth();
@@ -76,6 +69,7 @@ export default function LoginScreen({ navigation }: any) {
   const [email, setEmail] = useState('');
   const [signupPassword, setSignupPassword] = useState('');
   const [showSignupPass, setShowSignupPass] = useState(false);
+  const [showCatDropdown, setShowCatDropdown] = useState(false);
 
   // Forgot password (OTP Verification Only Here)
   const [resetContact, setResetContact] = useState('');
@@ -435,22 +429,20 @@ export default function LoginScreen({ navigation }: any) {
                 </View>
 
                 <View style={styles.inputGroup}>
-                  <Text style={styles.label}>Business Category *</Text>
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginVertical: 4 }}>
-                    <View style={{ flexDirection: 'row', gap: 6 }}>
-                      {CATEGORIES.map((cat) => (
-                        <TouchableOpacity
-                          key={cat}
-                          style={[styles.catChip, category === cat && styles.catChipActive]}
-                          onPress={() => setCategory(cat)}
-                        >
-                          <Text style={[styles.catChipText, category === cat && styles.catChipTextActive]}>
-                            {cat}
-                          </Text>
-                        </TouchableOpacity>
-                      ))}
+                  <Text style={styles.label}>Seller Business Category *</Text>
+                  <TouchableOpacity
+                    style={[styles.inputWrapper, { justifyContent: 'space-between' }]}
+                    activeOpacity={0.85}
+                    onPress={() => setShowCatDropdown(true)}
+                  >
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+                      <ShoppingBag size={16} color="#64748b" />
+                      <Text style={{ fontSize: 14, fontWeight: '700', color: THEME.ink }} numberOfLines={1}>
+                        {category}
+                      </Text>
                     </View>
-                  </ScrollView>
+                    <ChevronDown size={18} color="#64748b" />
+                  </TouchableOpacity>
                 </View>
 
                 <View style={styles.inputGroup}>
@@ -612,6 +604,16 @@ export default function LoginScreen({ navigation }: any) {
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
+
+      <SelectDropdownModal
+        visible={showCatDropdown}
+        title="Select Seller Business Category"
+        options={CATEGORIES}
+        selectedValue={category}
+        searchable={true}
+        onSelect={(val) => setCategory(val)}
+        onClose={() => setShowCatDropdown(false)}
+      />
     </View>
   );
 }

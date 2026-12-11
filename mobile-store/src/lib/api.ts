@@ -335,6 +335,12 @@ export const api = {
     resetDatabase: async () => {
       return request('/auth/reset-database', { method: 'POST' });
     },
+    registerPushToken: async (data: { push_token: string; platform?: string; app_type?: string }) => {
+      return request('/auth/push-token', {
+        method: 'POST',
+        body: JSON.stringify(data),
+      });
+    },
   },
 
   stores: {
@@ -354,7 +360,7 @@ export const api = {
   },
 
   products: {
-    listByStore: (storeId: string) => request(`/products/store/${storeId}`),
+    listByStore: (storeId: string) => request(`/products/store/${storeId}?include_moderated=true`),
     create: (data: any) => request('/products', { method: 'POST', body: JSON.stringify(data) }),
     update: (id: string, data: any) => request(`/products/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
     delete: (id: string) => request(`/products/${id}`, { method: 'DELETE' }),
@@ -365,6 +371,8 @@ export const api = {
     getMessages: (id: string) => request(`/conversations/${id}/messages`),
     sendMessage: (id: string, payload: { text?: string; media_url?: string; media_type?: string }) =>
       request(`/conversations/${id}/messages`, { method: 'POST', body: JSON.stringify(payload) }),
+    markSeen: (id: string) =>
+      request(`/conversations/${id}/seen`, { method: 'POST' }),
   },
 
   enquiries: {

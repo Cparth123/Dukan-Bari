@@ -1,7 +1,8 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { api, removeStoredToken, clearAllAppData } from '../lib/api';
+import { api, getStoredToken, removeStoredToken, clearAllAppData } from '../lib/api';
 import { disconnectSocket } from '../lib/socket';
+import { initializeNotifications } from '../utils/notifications';
 
 export interface UserProfile {
   id: string;
@@ -13,6 +14,7 @@ export interface UserProfile {
   longitude?: number;
   role: 'customer';
   avatar_url?: string;
+  accountStatus?: 'active' | 'inactive';
 }
 
 interface AuthContextType {
@@ -21,6 +23,7 @@ interface AuthContextType {
   signIn: (emailOrPhone: string, pass: string) => Promise<{ error: Error | null }>;
   signUp: (email: string, pass: string, fullName: string, phoneNumber: string) => Promise<{ error: Error | null }>;
   completeAuthSession: (res: any) => Promise<{ error: Error | null }>;
+  refreshUser: () => Promise<void>;
   signOut: () => Promise<void>;
   clearCache: () => Promise<void>;
   updateProfile: (data: { fullName?: string; phoneNumber?: string; address?: string; latitude?: number; longitude?: number; avatar_url?: string; avatarUrl?: string }) => Promise<{ error: Error | null; user?: UserProfile }>;
@@ -36,8 +39,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   useEffect(() => {
     const initAuth = async () => {
+      const startTs = Date.now();
       try {
-        // Verify with backend first
+        const storedToken = await getStoredToken();
+        if (!storedToken) {
+          await clearAllAppData();
+          setUser(null);
+          return;
+        }
+        // Verify token with backend
         const res = await api.auth.me().catch(() => null);
         if (res?.user) {
           if (res.user.role === 'dukandar') {
@@ -56,8 +66,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             role: 'customer',
             avatar_url: res.user.avatar_url
           });
+          initializeNotifications('customer').catch(() => {});
         } else {
-          // If backend says user not found (DB cleared or session expired), purge all stale local cache!
+          // If backend says user not found (DB cleared, deactivated, or session expired), purge stale cache
           await clearAllAppData();
           setUser(null);
         }
@@ -66,6 +77,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         await clearAllAppData();
         setUser(null);
       } finally {
+        // Ensure smooth animated logo visibility while checking token
+        const elapsed = Date.now() - startTs;
+        if (elapsed < 650) {
+          await new Promise((r) => setTimeout(r, 650 - elapsed));
+        }
         setLoading(false);
       }
     };
@@ -107,6 +123,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           avatar_url: res.user.avatar_url
         };
         setUser(profile);
+        initializeNotifications('customer').catch(() => {});
       }
       setLoading(false);
       return { error: null };
@@ -139,6 +156,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           avatar_url: res.user.avatar_url
         };
         setUser(profile);
+        initializeNotifications('customer').catch(() => {});
       }
       setLoading(false);
       return { error: null };
@@ -209,6 +227,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(null);
   };
 
+  const refreshUser = async () => {
+    const res = await api.auth.me().catch(() => null);
+    if (res?.user && res.user.role !== 'dukandar') {
+      const updated: UserProfile = {
+        id: res.user.id,
+        fullName: res.user.full_name || 'Customer',
+        email: res.user.email,
+        phoneNumber: res.user.phone,
+        address: res.user.address || '',
+        latitude: res.user.latitude !== undefined ? Number(res.user.latitude) : 21.1702,
+        longitude: res.user.longitude !== undefined ? Number(res.user.longitude) : 72.8311,
+        role: 'customer',
+        avatar_url: res.user.avatar_url,
+        accountStatus: res.user.is_active === false ? 'inactive' : 'active',
+      };
+      setUser(updated);
+      await AsyncStorage.setItem('dukan_customer_user', JSON.stringify(res.user));
+    }
+  };
+
   const setDemoUser = () => {
     setUser({
       id: 'usr_customer_01',
@@ -244,6 +282,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           role: 'customer',
           avatar_url: res.user.avatar_url
         });
+        initializeNotifications('customer').catch(() => {});
       }
       return { error: null };
     } catch (err: any) {
@@ -252,7 +291,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   return (
-      <AuthContext.Provider value={{ user, loading, signIn, signUp, completeAuthSession, signOut, clearCache, updateProfile, deleteAccount, setDemoUser }}>
+      <AuthContext.Provider value={{ user, loading, signIn, signUp, completeAuthSession, refreshUser, signOut, clearCache, updateProfile, deleteAccount, setDemoUser }}>
         {children}
       </AuthContext.Provider>
       );
